@@ -25,16 +25,16 @@ $I_{\text{seg}}$ on identical individuals without format conversion.
 Mixed-model fitting is out of scope; the package supplies matrices and
 inverses to solvers such as JWAS.jl or BLUPF90.
 
-## Current state (v0.7.0)
+## Current state (v0.7.7)
 
 | Area | Implemented |
 |---|---|
-| Pedigree | dense $A$; Colleau (2002) $A_{22}$ without full $A$; sparse $A^{-1}$ (Henderson 1976); $1 + F_i$; pairwise kinship |
+| Pedigree | dense $A$; Colleau (2002) $A_{22}$ without full $A$; sparse $A^{-1}$ (Henderson 1976); $1 + F_i$; pairwise kinship; `renumber`; sire/dam vectors and any Tables.jl source (no `DataFrames` dependency) |
 | Groups | $A^{-1}$ with unknown-parent groups (`ainv_upg`, QP transformation); group contributions $Q$; sire–maternal-grandsire $A^{-1}$ (`ainv_smgs`) |
 | Non-additive and multibreed | pedigree dominance $D$ (`drm`); epistatic Hadamard products (`epistatic_grm`); partial relationship matrices, breed composition and segregation coefficients |
-| Single-step | $H^{-1}$ with $G^* = (1 - \delta) G + \delta A_{22}$; tuning of $G$ to $A_{22}$ (`tune_grm`); APY $G^{-1}$ (`apy_ginv`); $\tau$/$\omega$ scaling; all four through keywords of `hinv`, which inverts by Cholesky and refuses a matrix that is not positive definite |
-| Genomic | VanRaden 1 and 2, dominance (Vitezica et al. 2013); blocked BLAS `syrk` over loci; bit-packed popcount GRM for `BnGStructs` |
-| IBD | `irm` from unsigned founder labels; `grm` decoding bit 0 of the same labels |
+| Single-step | $H^{-1}$ with $G^* = (1 - \delta) G + \delta A_{22}$; tuning of $G$ to $A_{22}$ (`tune_grm`); APY $G^{-1}$ (`apy_ginv`); $\tau$/$\omega$ scaling; all four through keywords of `hinv` (Cholesky, refuses non-PD); `hinv_apy` directly from genotypes without $n_2 \times n_2$ matrices |
+| Genomic | VanRaden 1 and 2, dominance (Vitezica et al. 2013); `maf` and `loci` filters on dense and `BnGStructs` `grm`; blocked BLAS `syrk` over loci; bit-packed popcount GRM for `BnGStructs` |
+| IBD & ROH | `irm` from unsigned founder labels; `grm` decoding bit 0 of the same labels; founder-segment IBD (`irm` on segments, v0.7.1); runs of homozygosity (`roh`, `froh`, v0.7.2) |
 | Performance | cache-tiled, thread-balanced pairwise kernels; regression benchmarks in `bench/` |
 
 ## Comparable software
@@ -47,7 +47,7 @@ inverses to solvers such as JWAS.jl or BLUPF90.
 | Non-additive pedigree ($D$, sex-linked $S$) | $D$ | – | identity coefficients | identity coefficients | yes | yes | – | – |
 | $G$ estimators | VR1, VR2, dominance, epistatic | VR1 | GRM, MoM, robust | – | – | ~15, polyploid | yes | Yang, KING |
 | Missing genotypes | no | yes | yes | – | – | yes | yes | yes |
-| $H^{-1}$ | basic; tuned $G$ and APY as separate calls | yes | – | – | – | Munoz, Martini | $\tau$/$\omega$, tuned $G$, APY | – |
+| $H^{-1}$ | $\tau$/$\omega$, tuned $G$, APY, `hinv_apy` | yes | – | – | – | Munoz, Martini | $\tau$/$\omega$, tuned $G$, APY | – |
 | Out-of-core | no | – | memory-mapped `.bed` | – | – | – | partial | yes |
 | Packed-bit GRM | yes | – | 2-bit `.bed` | – | – | – | – | yes |
 | Realized IBD from founder labels | yes | – | – | – | – | – | – | – |
@@ -92,7 +92,9 @@ DataFrames dependency rather than moving it to an extension), item 7
 (v0.7.7), item 6 in part (v0.6.2). Item 2 is dropped: the
 result is a dense $n_2 \times n_2$ matrix either way, and forming it from
 the blocks of $A^{-1}$ needs $(A^{11})^{-1}A^{12}$, which is larger than
-the Colleau $A_{22}$ it would replace. Items 3 and 7 are open.
+the Colleau $A_{22}$ it would replace. Item 3 is open (plus compacting
+packed `BnGStructs.Haplotype` to `loci` before `grm` when `loci` is a
+small subset).
 
 1. **`hinv` numerics**: invert $G^*$ and $A_{22}$ through Cholesky
    (LAPACK `potri`) and fail clearly when either is not positive
