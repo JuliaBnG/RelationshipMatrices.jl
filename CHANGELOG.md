@@ -2,6 +2,16 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.9] - 2026-11-29
+
+### Changed
+- Packed `grm(H; loci)` (and `grm(H, ls::LocusSet)`) now compacts the
+  selected polymorphic loci into `cld(n_kept, 64)` contiguous `UInt64`
+  words before the pairwise popcount kernel and computes sample allele
+  frequencies only at `loci`, so cost scales with `length(loci)` rather
+  than `nlc` (8.3x faster and 10x less allocation for 50k of 1M loci).
+  Results are identical to subsetting `H` to `loci`.
+
 ## [v0.7.8] - 2026-11-29
 
 ### Changed

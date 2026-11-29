@@ -726,4 +726,5 @@ using BnGStructs
     include("segments.jl")
     include("roh.jl")
     include("ainv-csc.jl")
+    include("grm-compact-loci.jl")
 end
