@@ -57,32 +57,138 @@ function ainv(ped; verbose::Bool = false)
     return _ainv(ped, verbose)
 end
 
+# Stable insertion sort on paired arrays (r[lo:hi], v[lo:hi]) by key r.
+@inline function _insort_col!(r::Vector{Int32}, v::Vector{Float64}, lo::Int, hi::Int)
+    @inbounds for i = (lo + 1):hi
+        rk = r[i]
+        vk = v[i]
+        j = i - 1
+        while j >= lo && r[j] > rk
+            r[j + 1] = r[j]
+            v[j + 1] = v[j]
+            j -= 1
+        end
+        r[j + 1] = rk
+        v[j + 1] = vk
+    end
+    return nothing
+end
+
+# Stable top-down merge sort on paired arrays (r[lo:hi], v[lo:hi]) by key r,
+# using scratch buffers (tr, tv) of length >= hi - lo + 1.
+function _msort_col!(
+    r::Vector{Int32}, v::Vector{Float64},
+    tr::Vector{Int32}, tv::Vector{Float64},
+    lo::Int, hi::Int,
+)
+    if hi - lo <= 32
+        _insort_col!(r, v, lo, hi)
+        return nothing
+    end
+    mid = (lo + hi) >>> 1
+    _msort_col!(r, v, tr, tv, lo, mid)
+    _msort_col!(r, v, tr, tv, mid + 1, hi)
+    @inbounds if r[mid] <= r[mid + 1]
+        return nothing
+    end
+    nleft = mid - lo + 1
+    @inbounds for k = 1:nleft
+        tr[k] = r[lo + k - 1]
+        tv[k] = v[lo + k - 1]
+    end
+    i, j, out = 1, mid + 1, lo
+    @inbounds while i <= nleft && j <= hi
+        if tr[i] <= r[j]
+            r[out] = tr[i]
+            v[out] = tv[i]
+            i += 1
+        else
+            r[out] = r[j]
+            v[out] = v[j]
+            j += 1
+        end
+        out += 1
+    end
+    @inbounds while i <= nleft
+        r[out] = tr[i]
+        v[out] = tv[i]
+        i += 1
+        out += 1
+    end
+    return nothing
+end
+
 # `ainv` on a pedigree the caller has already validated.
+# Direct 3-pass CSC assembly (no COO triplets, no `sparse(I, J, V)`):
+#   Pass 1: count off-diagonal entries per column (+1 for the diagonal).
+#   Pass 2: accumulate diagonals in-order and scatter off-diagonals into CSC slots.
+#   Pass 3: stably sort each column by row index, merge duplicate (s, d) entries
+#           in ascending animal order, and compact in-place.
 function _ainv(ped, verbose::Bool)
     nid = _nrows(ped)
-    ped_matrix = _parent_matrix(ped)
-    j = maximum(ped_matrix) + 1 # typically K of the last generation are not needed
+    nid == 0 && return spzeros(Float64, Int32, 0, 0)
+    sire = _column(ped, :sire)
+    dam = _column(ped, :dam)
+    max_parent = 0
+    @inbounds for i = 1:nid
+        s = Int(sire[i])
+        d = Int(dam[i])
+        s > max_parent && (max_parent = s)
+        d > max_parent && (max_parent = d)
+    end
+    jmax = max_parent + 1 # typically K of the last generation are not needed
     if verbose
         @info "Calculating A inverse of $(nid) individuals"
     end
-    iid = nid ÷ 10
-    iid == 0 && (iid = 1) # to show progress
-    K = zeros(nid)
-    copyto!(view(K, 1:j), _nrm_diag(ped, j))
+    iid = max(1, nid ÷ 10)
+    K = zeros(Float64, nid)
+    copyto!(view(K, 1:jmax), _nrm_diag(ped, jmax))
 
-    # Preallocate arrays with sizehint for Henderson's 3x3 contributions (at most 9 entries per animal)
-    max_entries = 9 * nid
-    I = Int32[]
-    J = Int32[]
-    V = Float64[]
-    sizehint!(I, max_entries)
-    sizehint!(J, max_entries)
-    sizehint!(V, max_entries)
+    # Pass 1: exact upper-bound column counts (1 diagonal + off-diagonal contributions).
+    # Use Int64 prefix sum to guard against intermediate overflow before Int32 cast.
+    counts = ones(Int32, nid)
+    @inbounds for i = 1:nid
+        s = Int(sire[i])
+        d = Int(dam[i])
+        if s > 0
+            counts[s] += Int32(1)
+            counts[i] += Int32(1)
+        end
+        if d > 0
+            counts[d] += Int32(1)
+            counts[i] += Int32(1)
+        end
+        if s > 0 && d > 0 && s != d
+            counts[d] += Int32(1)
+            counts[s] += Int32(1)
+        end
+    end
 
-    for (i, (s, d)) in enumerate(eachrow(ped_matrix))
+    colptr = Vector{Int32}(undef, nid + 1)
+    acc = Int64(1)
+    @inbounds for j = 1:nid
+        colptr[j] = Int32(acc)
+        acc += Int64(counts[j])
+    end
+    colptr[nid + 1] = Int32(acc)
+    nnz_raw = Int(acc - 1)
+
+    rowval = Vector{Int32}(undef, nnz_raw)
+    nzval = Vector{Float64}(undef, nnz_raw)
+    # Slot colptr[j] holds the diagonal (j, j); off-diagonals start at colptr[j] + 1.
+    cursor = Vector{Int32}(undef, nid)
+    @inbounds for j = 1:nid
+        cursor[j] = colptr[j] + Int32(1)
+    end
+    diag_val = zeros(Float64, nid)
+
+    # Pass 2: Henderson's rules scattered directly into column slots.
+    @inbounds for i = 1:nid
         if verbose && i % iid == 0
             @info "A inverse: $(round(Int, i / nid * 100))%"
         end
+        s = Int(sire[i])
+        d = Int(dam[i])
         x = 1.0
         if s > 0
             x -= 0.25 * K[s]
@@ -91,34 +197,90 @@ function _ainv(ped, verbose::Bool)
             x -= 0.25 * K[d]
         end
         alpha = 1.0 / x
+        half_a = -0.5 * alpha
+        qtr_a = 0.25 * alpha
+        i32 = Int32(i)
 
-        # (i, i)
-        push!(I, Int32(i)); push!(J, Int32(i)); push!(V, alpha)
+        diag_val[i] += alpha
 
         if s > 0
-            # (i, s) and (s, i)
-            push!(I, Int32(i)); push!(J, Int32(s)); push!(V, -0.5 * alpha)
-            push!(I, Int32(s)); push!(J, Int32(i)); push!(V, -0.5 * alpha)
-            # (s, s)
-            push!(I, Int32(s)); push!(J, Int32(s)); push!(V, 0.25 * alpha)
+            s32 = Int32(s)
+            p = cursor[s]; rowval[p] = i32; nzval[p] = half_a; cursor[s] = p + Int32(1)
+            p = cursor[i]; rowval[p] = s32; nzval[p] = half_a; cursor[i] = p + Int32(1)
+            diag_val[s] += qtr_a
         end
 
         if d > 0
-            # (i, d) and (d, i)
-            push!(I, Int32(i)); push!(J, Int32(d)); push!(V, -0.5 * alpha)
-            push!(I, Int32(d)); push!(J, Int32(i)); push!(V, -0.5 * alpha)
-            # (d, d)
-            push!(I, Int32(d)); push!(J, Int32(d)); push!(V, 0.25 * alpha)
+            d32 = Int32(d)
+            p = cursor[d]; rowval[p] = i32; nzval[p] = half_a; cursor[d] = p + Int32(1)
+            p = cursor[i]; rowval[p] = d32; nzval[p] = half_a; cursor[i] = p + Int32(1)
+            diag_val[d] += qtr_a
         end
 
         if s > 0 && d > 0
-            # (s, d) and (d, s)
-            push!(I, Int32(s)); push!(J, Int32(d)); push!(V, 0.25 * alpha)
-            push!(I, Int32(d)); push!(J, Int32(s)); push!(V, 0.25 * alpha)
+            if s == d
+                diag_val[s] += qtr_a
+                diag_val[s] += qtr_a
+            else
+                s32 = Int32(s)
+                d32 = Int32(d)
+                p = cursor[d]; rowval[p] = s32; nzval[p] = qtr_a; cursor[d] = p + Int32(1)
+                p = cursor[s]; rowval[p] = d32; nzval[p] = qtr_a; cursor[s] = p + Int32(1)
+            end
         end
     end
 
-    return sparse(I, J, V, nid, nid)
+    @inbounds for j = 1:nid
+        p = colptr[j]
+        rowval[p] = Int32(j)
+        nzval[p] = diag_val[j]
+    end
+
+    # Pass 3: stably sort each column by row index, sum duplicates, compact in-place.
+    tr = Int32[]
+    tv = Float64[]
+    write_pos = Int32(1)
+    @inbounds for j = 1:nid
+        p1 = Int(colptr[j])
+        p2 = Int(colptr[j + 1]) - 1
+        colptr[j] = write_pos
+        len = p2 - p1 + 1
+        if len > 1
+            if len <= 32
+                _insort_col!(rowval, nzval, p1, p2)
+            else
+                need = (len + 1) >>> 1
+                if length(tr) < need
+                    resize!(tr, need)
+                    resize!(tv, need)
+                end
+                _msort_col!(rowval, nzval, tr, tv, p1, p2)
+            end
+        end
+        r_prev = rowval[p1]
+        v_acc = nzval[p1]
+        for p = (p1 + 1):p2
+            r_cur = rowval[p]
+            if r_cur == r_prev
+                v_acc += nzval[p]
+            else
+                rowval[write_pos] = r_prev
+                nzval[write_pos] = v_acc
+                write_pos += Int32(1)
+                r_prev = r_cur
+                v_acc = nzval[p]
+            end
+        end
+        rowval[write_pos] = r_prev
+        nzval[write_pos] = v_acc
+        write_pos += Int32(1)
+    end
+    colptr[nid + 1] = write_pos
+    nnz = Int(write_pos) - 1
+    resize!(rowval, nnz)
+    resize!(nzval, nnz)
+
+    return SparseMatrixCSC{Float64, Int32}(nid, nid, colptr, rowval, nzval)
 end
 
 """

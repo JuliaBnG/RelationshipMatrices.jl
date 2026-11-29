@@ -2,6 +2,15 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.8] - 2026-11-29
+
+### Changed
+- `ainv` now assembles `SparseMatrixCSC{Float64, Int32}` directly in three
+  passes (column counts, scatter with direct diagonal accumulation, and
+  in-place per-column stable sort and merge) instead of building COO
+  triplets and calling `sparse(I, J, V)`. Values are bit-for-bit identical
+  (`==`) to the previous implementation under Henderson's rules.
+
 ## [v0.7.7] - 2026-11-18
 
 ### Added
