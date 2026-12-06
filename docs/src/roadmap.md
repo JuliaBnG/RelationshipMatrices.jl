@@ -61,9 +61,11 @@ the closest analogues, neither in Julia. Colleau $A_{22}$ and a one-call
 $H^{-1}$ in a small, MIT-licensed pure-Julia library with doctested
 documentation are also uncommon.
 
-**Gaps.** Metafounders take a given $\Gamma$ (`ainv_mf`, `hinv(…;
-metafounders)`, v0.7.11); estimating $\hat\Gamma$ from markers is still to
-come. Missing genotypes are handled by mean imputation in `grm` (v0.7.10). `hinv_apy` (v0.7.5) builds the APY
+**Gaps.** Metafounders are complete for one-step use: `ainv_mf` and
+`hinv(…; metafounders)` (v0.7.11), and $\hat\Gamma$ from markers with
+`gamma_hat` and the APY version `hinv_apy(…; metafounders)` (v0.7.12).
+Crosses use the genetic-group model; the exact model with breed-specific
+partial relationships is not implemented. Missing genotypes are handled by mean imputation in `grm` (v0.7.10). `hinv_apy` (v0.7.5) builds the APY
 $H^{-1}$ from genotypes without any dense $n_2 \times n_2$ block; the
 APY inverse itself has $n_c^2 + 2 n_c n_n$ nonzeros, and a direct solve
 of the mixed-model equations still needs iterative methods beyond that.
