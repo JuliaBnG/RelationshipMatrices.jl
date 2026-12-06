@@ -2,6 +2,53 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.12] - 2026-12-06
+
+### Added
+- `gamma_hat(ped, gt, genotyped_ids; method = :ml)`: the metafounder
+  relationships `Γ̂` estimated from genotypes (loci × animals, as in `grm`)
+  and the pedigree (Garcia-Baccino et al., 2017), on the scale of `G05`.
+  The model is the genetic-group model `m_i − 1 = Qμ̃_i + Wu_i`, with `Q`
+  from `group_contributions` and `A₂₂⁻¹Q` from the blocks of the sparse
+  `A⁻¹`, so no `n₂ × n₂` matrix is formed. `Γ̂ = 2Σ̂₀`, with `Σ̂₀` the
+  second moments of `μ̃_i = 2p_i − 1` about `p = 0.5`; this is what `G05`
+  measures, whatever the coding of the reference alleles.
+  - `:ml` (default): maximum likelihood by EM, with one variance of gene
+    content for all loci (the mean `2p̂q̂`).
+  - `:ml_locus`: the EM as published, with `2p̂_iq̂_i` per locus. It is
+    biased upwards (about +0.014 at γ ≈ 0.55), because weighting by
+    `1/2p_iq_i` favours loci with extreme frequencies. It is kept for
+    comparison.
+  - `:gls`: one solve, and by default (`correct = true`) corrected for the
+    sampling variance of `μ̂_i`.
+  - `:naive`: ignores the pedigree, for comparison.
+- `hinv_apy(…; metafounders = Γ)`: the APY `H⁻¹` with `(A^Γ)⁻¹`, under the
+  same contract as `hinv`. `G` must be `G05`, `tune` is not allowed, and
+  the result has `N + n_g` rows.
+
+### Validation
+- With no pedigree, GLS equals the naïve estimator. The EM fixed point
+  is the maximum of the marginal likelihood (checked by a grid, and by
+  the score). The sparse `A₂₂⁻¹Q` equals the dense product.
+- Gene dropping at unlinked loci, 300 replicates. One population (3000
+  loci, 600 genotyped animals in generations 4–6, true γ = 0.546):
+
+  | Method | Bias | z |
+  |---|---|---|
+  | naïve | +0.023 | |
+  | GLS uncorrected | +0.020 | |
+  | per-locus ML | +0.014 | |
+  | GLS corrected | 0.000 | −0.0 |
+  | ML | 0.000 | −0.0 |
+
+  RMSE is 0.003 for GLS corrected and for ML.
+- Two populations with crosses: bias at most 0.0009, or 0.14 % of γ_BB
+  (z = −4.3). This comes from the genetic-group approximation, which uses
+  one `2pq` for both breeds.
+- `hinv_apy(…; metafounders)` equals `hinv(…; metafounders)`, both with
+  every genotyped animal in the core and with a reduced core, with and
+  without blending.
+
 ## [v0.7.11] - 2026-12-06
 
 ### Added

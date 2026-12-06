@@ -1,7 +1,7 @@
 """
     hinv_apy(ped, gt::AbstractMatrix{Int8}, p, genotyped_ids, core;
              method = :vanraden1, maf = 0.0, loci = nothing, delta = 0.0, tau = 1.0,
-             omega = 1.0, tune = false)
+             omega = 1.0, tune = false, metafounders = nothing)
         -> SparseMatrixCSC{Float64, Int32}
 
 ``H^{-1}`` for single-step GBLUP with the APY inverse of ``G`` (Misztal et al.
@@ -58,6 +58,18 @@ animal genotyped it is ``A^{-1}`` itself.
 - `delta`, `tau`, `omega`, `tune`: as in [`hinv`](@ref):
   ``G^* = (1 - \\delta) G_t + \\delta A_{22}``, with ``G_t`` tuned to
   ``A_{22}`` by [`tune_grm`](@ref) if `tune`.
+- `metafounders`: a metafounder relationship matrix ``\\Gamma``, e.g. from
+  [`gamma_hat`](@ref), or `nothing` (default). As in [`hinv`](@ref):
+  unknown parents are coded `-g` for metafounder `g`, ``A^{-1}`` and
+  ``A_{22}`` become ``(A^\\Gamma)^{-1}`` and ``A^\\Gamma_{22}`` (Legarra et
+  al., 2015), the result has ``N + n_g`` rows (metafounder `g` at
+  `N + g`), ``G`` must be ``G_{05}`` (`p = fill(0.5, nlc)` with
+  `method = :vanraden1`), and `tune = true` is not allowed.
+  ``A^\\Gamma_{22}`` is formed on the diagonal (Meuwissen and Luo 1992
+  with metafounders) and, only when `delta > 0`, in the core rows, by
+  solves with a sparse Cholesky factor of ``(A^\\Gamma)^{-1}``;
+  ``A_{22}^{-1}`` is the Schur complement of ``(A^\\Gamma)^{-1}``, with
+  the metafounders among the animals without genotype.
 
 # Cost
 Memory ``O(n_c n_2 + \\text{nnz}(H^{-1}))`` plus one block of coded
@@ -84,8 +96,16 @@ function hinv_apy(
     tau::Real = 1.0,
     omega::Real = 1.0,
     tune::Bool = false,
+    metafounders::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
 )
-    validate_pedigree(ped)
+    mf = metafounders !== nothing
+    if mf
+        tune && throw(ArgumentError(
+            "tune = true is not allowed with metafounders: Γ puts A22 on the scale of G05 (p = 0.5)"))
+        _split_groups(ped)                      # parents before offspring; -g for metafounder g
+    else
+        validate_pedigree(ped)
+    end
     N = _nrows(ped)
     nlc, n2 = size(gt)
     length(p) == nlc || throw(DimensionMismatch("length(p) = $(length(p)) differs from the $nlc loci of gt"))
@@ -111,9 +131,19 @@ function hinv_apy(
     gen = collect(Int, genotyped_ids)
 
     # A22 in the core rows and on the diagonal; v'Av for its mean
-    D, K = _colleau_d(ped)
-    Ac, vAv = _colleau_rows(ped, D, gen[core], gen)
-    ad = K[gen]
+    if mf
+        # A^Γ: diagonal by Meuwissen and Luo with metafounders; the core rows
+        # only for blending, by solves with a sparse Cholesky factor of (A^Γ)⁻¹
+        sv, dv, _ = _split_groups(ped)
+        Ainv = SparseMatrixCSC{Float64,Int}(ainv_mf(ped, metafounders))
+        K, _ = _mf_diag(sv, dv, Matrix{Float64}(metafounders))
+        ad = K[gen]
+        Ac = delta > 0 ? _mf_rows(Ainv, gen[core], gen) : zeros(0, n2)
+    else
+        D, K = _colleau_d(ped)
+        Ac, vAv = _colleau_rows(ped, D, gen[core], gen)
+        ad = K[gen]
+    end
 
     if tune
         mg, mdg = s1 / n2^2, mean(gd)
@@ -135,13 +165,14 @@ function hinv_apy(
                             "(delta > 0, typically 0.05), or choose a core without duplicated genotypes."))
     end
 
-    Ainv = SparseMatrixCSC{Float64,Int}(_ainv(ped, false))
-    A22inv = _a22inv_schur(Ainv, gen)
+    mf || (Ainv = SparseMatrixCSC{Float64,Int}(_ainv(ped, false)))
+    A22inv = _a22inv_schur(Ainv, gen)                     # metafounders among the others
+    Nt = size(Ainv, 1)                                     # N, or N + n_g
 
     Δ = tau .* Ginv .- omega .* A22inv                     # n₂ × n₂, sparse
     Δ = (Δ + Δ') ./ 2
     I_, J_, V_ = findnz(Δ)
-    E = sparse(Int32.(gen[I_]), Int32.(gen[J_]), V_, N, N)
+    E = sparse(Int32.(gen[I_]), Int32.(gen[J_]), V_, Nt, Nt)
     return SparseMatrixCSC{Float64,Int32}(Ainv) + E
 end
 
@@ -238,6 +269,27 @@ function _colleau_rows(ped, D::Vector{Float64}, cols::AbstractVector{<:Integer},
     v = zeros(N)
     v[rows] .= 1
     return out, dot(v, amul(v))
+end
+
+# A[cols, rows] (n_c × n₂) from the sparse inverse `Ai` (here (A^Γ)⁻¹), by
+# solves with its sparse Cholesky factor, `blk` columns at a time.
+function _mf_rows(Ai::SparseMatrixCSC{Float64,Int}, cols::AbstractVector{<:Integer},
+    rows::AbstractVector{<:Integer}; blk::Integer = 256)
+    F = cholesky(Symmetric(Ai))
+    n, nc = size(Ai, 1), length(cols)
+    out = zeros(nc, length(rows))
+    E = zeros(n, min(blk, nc))
+    for k0 = 1:blk:nc
+        ks = k0:min(k0 + blk - 1, nc)
+        Eb = view(E, :, 1:length(ks))
+        fill!(Eb, 0.0)
+        for (j, k) in enumerate(ks)
+            Eb[cols[k], j] = 1.0
+        end
+        X = F \ Matrix(Eb)
+        out[ks, :] .= view(X, rows, :)'
+    end
+    return out
 end
 
 # A₂₂⁻¹ = A²² − A²¹ (A¹¹)⁻¹ A¹² from the sparse A⁻¹, with 2 the animals
