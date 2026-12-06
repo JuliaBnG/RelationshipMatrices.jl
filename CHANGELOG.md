@@ -2,6 +2,25 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.10] - 2026-12-06
+
+### Added
+- Missing genotypes (D1): `grm` takes a `Union{Int8, Missing}` dosage
+  matrix and handles `missing` by mean imputation. Allele frequencies come
+  from the non-missing dosages; a missing dosage is coded 0 after
+  centring (`:vanraden1`, `:vanraden2`) and 0 for `:dominance` (its
+  Hardy–Weinberg expectation), so `G` stays positive semi-definite; the
+  scale is over all loci used. A `callrate` keyword leaves out loci with a
+  lower proportion of calls. Animals are never dropped: `keep_animals(gt;
+  callrate)` returns the indices of the animals to keep. The docstring
+  documents the shrinkage of `G` for animals with many missing loci. A
+  `Union{Int8, Missing}` matrix without missing values gives results
+  identical (`==`) to the `Int8` method, which is unchanged (dosages
+  outside `0:2` still throw).
+
+### Breaking changes
+- None.
+
 ## [v0.7.9] - 2026-11-29
 
 ### Changed
