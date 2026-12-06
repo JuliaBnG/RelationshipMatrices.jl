@@ -2,6 +2,32 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.13] - 2026-12-06
+
+### Added
+- `hinv_apy_operator(…)` → `HinvAPYOperator`: the `H⁻¹` of `hinv_apy`, with
+  the same arguments and numbers, as a matrix-free operator for iterative
+  solvers (roadmap Decision 14, step 1).
+  - It stores `A⁻¹`, the Cholesky factor of `G*_cc`, `P = G*_cc⁻¹G*_cn`,
+    `M⁻¹`, and the blocks of `A⁻¹` with a sparse Cholesky factor of
+    `A¹¹`. It does not store the `n_c² + 2n_cn_n` nonzeros of the APY
+    block, nor `A₂₂⁻¹`.
+  - It supports `mul!(y, H, x)` and `H * x` (vectors or matrices; the
+    sparse products are threaded), `diag(H)`, `size` and `eltype`.
+  - Metafounders work as in `hinv_apy`.
+  - `diag = :exact` (default) or `:approx`. The latter uses diag(A²²)
+    for the genotyped animals, which is good enough for a preconditioner.
+
+### Changed
+- `hinv_apy` and the operator share one setup step. The results of
+  `hinv_apy` are unchanged.
+
+### Validation
+- Products with vectors and matrices, and the diagonal, equal
+  `hinv_apy(…)` to 1e-10 relative. Checked with blending, tuning, τ/ω,
+  both codings, a full and a reduced core, metafounders, and every
+  animal genotyped.
+
 ## [v0.7.12] - 2026-12-06
 
 ### Added

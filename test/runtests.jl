@@ -730,4 +730,5 @@ using BnGStructs
     include("grm-missing.jl")
     include("metafounders.jl")
     include("gamma.jl")
+    include("hinv-operator.jl")
 end
