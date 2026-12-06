@@ -1,5 +1,5 @@
 """
-    hinv(ped, G, genotyped_ids; delta = 0.0, tau = 1.0, omega = 1.0, tune = false, core = nothing, T = Float64) -> SparseMatrixCSC{T, Int32}
+    hinv(ped, G, genotyped_ids; delta = 0.0, tau = 1.0, omega = 1.0, tune = false, core = nothing, metafounders = nothing, T = Float64) -> SparseMatrixCSC{T, Int32}
     Hinv(ped, G, genotyped_ids; kwargs...) -> SparseMatrixCSC{T, Int32}
 
 Compute the sparse inverse of the combined pedigree-genomic relationship matrix (\$H^{-1}\$) for Single-Step Genomic BLUP (ssGBLUP; Legarra et al., 2009; Aguilar et al., 2010; Christensen and Lund, 2010).
@@ -33,10 +33,11 @@ where:
 - `tau::Real`, `omega::Real`: Scaling of the genomic and pedigree parts, \$H^{-1} = A^{-1} + \\mathrm{diag}(0,\\ \\tau (G^*)^{-1} - \\omega A_{22}^{-1})\$ (defaults `1.0`; Tsuruta et al., 2011). `tau > 0`, `omega ≤ 1`.
 - `tune::Bool`: Tune `G` to the scale of \$A_{22}\$ with [`tune_grm`](@ref) before blending (default: `false`).
 - `core`: Indices **within the genotyped set** (`1:n₂`) of the core animals; \$(G^*)^{-1}\$ is then the APY inverse from [`apy_ginv`](@ref) (default: `nothing`, the exact inverse). This form still takes and forms dense \$n_2 \times n_2\$ matrices; [`hinv_apy`](@ref) gives the same result from the genotypes without them.
+- `metafounders`: A metafounder relationship matrix \$\\Gamma\$ (\$n_g \\times n_g\$), or `nothing` (default). With \$\\Gamma\$, unknown parents are coded `-g` for metafounder `g` as in [`ainv_mf`](@ref), \$A^{-1}\$ is replaced by \$(A^{\\Gamma})^{-1}\$ and \$A_{22}\$ by \$A^{\\Gamma}_{22}\$ (Legarra et al., 2015), and the result has \$N + n_g\$ rows, metafounder `g` at `N + g`. `G` must then be on the scale of \$\\Gamma\$: a GRM computed with all allele frequencies 0.5 (\$G_{05}\$, e.g. `grm(gt, fill(0.5, nlc))`), with \$\\Gamma\$ estimated on the same scale. This cannot be checked from `G`; `tune = true` is not allowed, because \$\\Gamma\$ already makes \$A_{22}\$ and \$G_{05}\$ compatible.
 - `T::Type{<:AbstractFloat}`: Floating point type for inversions and output (default: `Float64`).
 
 # Returns
-- `SparseMatrixCSC{T, Int32}`: Sparse symmetric \$N \\times N\$ matrix representing \$H^{-1}\$.
+- `SparseMatrixCSC{T, Int32}`: Sparse symmetric \$N \\times N\$ matrix representing \$H^{-1}\$ (\$(N + n_g) \\times (N + n_g)\$ with `metafounders`).
 
 # Numerical behaviour
 \$G^*\$ and \$A_{22}\$ are inverted through their Cholesky factors. A matrix
@@ -81,9 +82,17 @@ function hinv(
     omega::Real = 1.0,
     tune::Bool = false,
     core::Union{Nothing,AbstractVector{<:Integer}} = nothing,
+    metafounders::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
     T::Type{<:AbstractFloat} = Float64,
 )
-    validate_pedigree(ped)
+    mf = metafounders !== nothing
+    if mf
+        tune && throw(ArgumentError(
+            "tune = true is not allowed with metafounders: Γ puts A22 on the scale of G05 (p = 0.5)"))
+        _split_groups(ped)                      # parents before offspring; -g for metafounder g
+    else
+        validate_pedigree(ped)
+    end
     N = _nrows(ped)
     n2 = length(genotyped_ids)
     size(G, 1) == n2 && size(G, 2) == n2 ||
@@ -96,8 +105,8 @@ function hinv(
     (isfinite(tau) && tau > 0) || throw(ArgumentError("tau must be positive"))
     (isfinite(omega) && omega <= 1) || throw(ArgumentError("omega must not exceed 1"))
 
-    A_inv = _ainv(ped, false)
-    A22 = _nrm_subset(ped, genotyped_ids, T)
+    A_inv = mf ? ainv_mf(ped, metafounders) : _ainv(ped, false)
+    A22 = mf ? _nrm_mf_subset(A_inv, genotyped_ids, T) : _nrm_subset(ped, genotyped_ids, T)
     G_use = tune ? Matrix{T}(first(tune_grm(G, A22))) : Matrix{T}(G)
     G_blend = delta > 0.0 ? (one(T) - T(delta)) .* G_use .+ T(delta) .* A22 : G_use
 
@@ -133,7 +142,7 @@ function hinv(
         J_all[t] = genotyped_ids[c]
         V_all[t] = (Delta_G[r, c] + Delta_G[c, r]) / 2
     end
-    return sparse(I_all, J_all, V_all, N, N)
+    return sparse(I_all, J_all, V_all, size(A_inv)...)
 end
 
 # A Cholesky factorisation can run to completion on a matrix that is singular
