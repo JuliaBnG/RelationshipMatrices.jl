@@ -22,6 +22,7 @@ include("metafounders.jl")
 include("gamma.jl")
 include("apy.jl")
 include("hinv-apy.jl")
+include("hinv-operator.jl")
 include("drm.jl")
 include("partial.jl")
 
@@ -37,7 +38,7 @@ hinv(sire::_ParentVec, dam::_ParentVec, G::AbstractMatrix{<:Real}, ids::Abstract
 kinship(sire::_ParentVec, dam::_ParentVec, i::Integer, j::Integer) = kinship(_ped(sire, dam), i, j)
 
 export nrm, nrm_diag, Ainv, ainv, grm, keep_animals, irm, irm_locus, kinship,
-    validate_pedigree, hinv, Hinv, ainv_upg, group_contributions, ainv_smgs, ainv_mf, nrm_mf, gamma_hat,
+    validate_pedigree, hinv, Hinv, ainv_upg, group_contributions, ainv_smgs, ainv_mf, nrm_mf, gamma_hat, HinvAPYOperator, hinv_apy_operator,
     tune_grm, apy_ginv, hinv_apy, drm, epistatic_grm, partial_nrm, breed_composition,
     segregation_coefficients, renumber,
     Meioses, HaplotypeSegments, founder_segments, segment_inbreeding, roh, froh

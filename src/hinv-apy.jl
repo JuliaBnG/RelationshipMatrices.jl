@@ -98,6 +98,44 @@ function hinv_apy(
     tune::Bool = false,
     metafounders::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
 )
+    S = _hinv_apy_setup(ped, gt, p, genotyped_ids, core; method, maf, loci, delta, tau,
+                        omega, tune, metafounders)
+    (; Gc, gd, nc, gen, Ainv, Nt) = S
+    core = S.core
+    n2 = length(gen)
+    Ginv = try
+        _apy_from_blocks(Gc[:, core], Gc[:, nc], gd[nc], core, nc, n2)
+    catch e
+        e isa PosDefException || rethrow()
+        throw(ArgumentError("G* of the core animals is not positive definite. Blend with A22 " *
+                            "(delta > 0, typically 0.05), or choose a core without duplicated genotypes."))
+    end
+
+    A22inv = _a22inv_schur(Ainv, gen)                     # metafounders among the others
+
+    Δ = tau .* Ginv .- omega .* A22inv                     # n₂ × n₂, sparse
+    Δ = (Δ + Δ') ./ 2
+    I_, J_, V_ = findnz(Δ)
+    E = sparse(Int32.(gen[I_]), Int32.(gen[J_]), V_, Nt, Nt)
+    return SparseMatrixCSC{Float64,Int32}(Ainv) + E
+end
+
+
+function _hinv_apy_setup(
+    ped,
+    gt::AbstractMatrix{Int8},
+    p::AbstractVector{<:Real},
+    genotyped_ids::AbstractVector{<:Integer},
+    core::AbstractVector{<:Integer};
+    method::Symbol = :vanraden1,
+    maf::Real = 0.0,
+    loci = nothing,
+    delta::Real = 0.0,
+    tau::Real = 1.0,
+    omega::Real = 1.0,
+    tune::Bool = false,
+    metafounders::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+)
     mf = metafounders !== nothing
     if mf
         tune && throw(ArgumentError(
@@ -157,23 +195,9 @@ function hinv_apy(
         Gc .= (1 - delta) .* Gc .+ delta .* Ac
         gd .= (1 - delta) .* gd .+ delta .* ad
     end
-    Ginv = try
-        _apy_from_blocks(Gc[:, core], Gc[:, nc], gd[nc], core, nc, n2)
-    catch e
-        e isa PosDefException || rethrow()
-        throw(ArgumentError("G* of the core animals is not positive definite. Blend with A22 " *
-                            "(delta > 0, typically 0.05), or choose a core without duplicated genotypes."))
-    end
-
     mf || (Ainv = SparseMatrixCSC{Float64,Int}(_ainv(ped, false)))
-    A22inv = _a22inv_schur(Ainv, gen)                     # metafounders among the others
-    Nt = size(Ainv, 1)                                     # N, or N + n_g
-
-    Δ = tau .* Ginv .- omega .* A22inv                     # n₂ × n₂, sparse
-    Δ = (Δ + Δ') ./ 2
-    I_, J_, V_ = findnz(Δ)
-    E = sparse(Int32.(gen[I_]), Int32.(gen[J_]), V_, Nt, Nt)
-    return SparseMatrixCSC{Float64,Int32}(Ainv) + E
+    return (; Gc, gd, core = collect(Int, core), nc, gen, Ainv, Nt = size(Ainv, 1),
+            tau = Float64(tau), omega = Float64(omega))
 end
 
 # G[core, :] (n_c × n₂), diag(G) and α‖W·1‖², in blocks of loci, with the
