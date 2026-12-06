@@ -29,11 +29,12 @@ end
 Fill `G` with `alpha * W'W`, where `W[k, j] = tab[gt[loci[k], j] + 1, k]`.
 
 `tab` is a `3 × length(loci)` table holding the coded value of dosages 0, 1
-and 2 at each retained locus, so all GRM models share one kernel. `W` is built
+and 2 at each retained locus (`4 × length(loci)` when dosage 3 marks a missing
+genotype, see the `Union{Int8, Missing}` method of [`grm`](@ref)), so all GRM models share one kernel. `W` is built
 one block of loci at a time and accumulated with `BLAS.syrk!`; the working
 memory is one `blk × nid` buffer instead of a full coded copy of `gt`. Element
 types without a BLAS kernel are accumulated in `Float64` and converted at the
-end. Dosages must lie in `0:2`.
+end. Dosages must lie in `0:size(tab, 1) - 1`.
 """
 function _grm_blocked!(
     G::AbstractMatrix{T},
@@ -46,7 +47,8 @@ function _grm_blocked!(
 ) where {T<:AbstractFloat}
     S = T <: BLAS.BlasReal ? T : Float64
     nlc, nid = length(loci), size(gt, 2)
-    size(tab) == (3, nlc) || throw(DimensionMismatch("tab must be 3 × $nlc"))
+    size(tab, 1) in (3, 4) && size(tab, 2) == nlc ||
+        throw(DimensionMismatch("tab must be 3 × $nlc (4 × $nlc with dosage 3 for missing)"))
     stab = S.(tab)
     blk = clamp(blk, 1, nlc)
     W = Matrix{S}(undef, blk, nid)
@@ -73,6 +75,38 @@ function _grm_blocked!(
     return G
 end
 
+# Per-locus codes of dosages 0, 1, 2 (rows of `tab`, one column per locus of
+# frequency `q`) and the scale factor of a GRM model.
+function _grm_codes(q::AbstractVector{<:Real}, method::Symbol)
+    nlc = length(q)
+    tab = Matrix{Float64}(undef, 3, nlc)
+    if method == :vanraden1
+        # Centred dosages, shared denominator 2Σpq
+        for l in 1:nlc, g in 0:2
+            tab[g+1, l] = g - 2q[l]
+        end
+        alpha = 1 / (2 * sum(q .* (1 .- q)))
+    elseif method == :vanraden2
+        # Standardized Z where Z[l, i] = (gt[l, i] - 2p[l]) / sqrt(2p[l](1-p[l]))
+        for l in 1:nlc, g in 0:2
+            tab[g+1, l] = (g - 2q[l]) / sqrt(2q[l] * (1 - q[l]))
+        end
+        alpha = 1 / nlc
+    elseif method == :dominance
+        # Dominance coding (Vitezica et al., 2013)
+        # Dosage 0 -> -2p², dosage 1 -> 2p(1-p), dosage 2 -> -2(1-p)²
+        for l in 1:nlc
+            tab[1, l] = -2 * q[l]^2
+            tab[2, l] = 2 * q[l] * (1 - q[l])
+            tab[3, l] = -2 * (1 - q[l])^2
+        end
+        alpha = 1 / sum((2 .* q .* (1 .- q)) .^ 2)
+    else
+        error("Unknown GRM method: :$method (supported: :vanraden1, :vanraden2, :dominance)")
+    end
+    return tab, alpha
+end
+
 """
     grm(gt::AbstractMatrix{Int8}, p::AbstractVector{Float64}; method::Symbol = :vanraden1, maf = 0.0, loci = nothing, delta::Real = 0.0, T::Type{<:AbstractFloat} = Float64) -> Matrix{T}
     grm(gt::AbstractMatrix{Int8}; method::Symbol = :vanraden1, maf = 0.0, loci = nothing, delta::Real = 0.0, T::Type{<:AbstractFloat} = Float64) -> Matrix{T}
@@ -85,7 +119,7 @@ If `p` is omitted, locus allele frequencies are automatically estimated from the
 - **Dimensions**: `(nlc × nid)` where rows are loci (SNPs) and columns are individuals.
 - **Type**: `AbstractMatrix{Int8}`.
 - **Dosage coding**: Elements must be integers `0`, `1`, or `2` representing the count of the alternate/counted allele (e.g. `0` = homozygous reference, `1` = heterozygous, `2` = homozygous alternate).
-- **Missing values**: Imputation must be performed prior to calling `grm`; no missing values are allowed. Any dosage outside `0:2` (e.g. a `-1` or `9` missing code) throws an `ArgumentError`.
+- **Missing values**: not allowed in an `Int8` matrix: any dosage outside `0:2` (e.g. a `-1` or `9` missing code) throws an `ArgumentError`. For genotypes with `missing`, use a `Union{Int8, Missing}` matrix (mean imputation; see the method below) or impute them first.
 
 # Methods (`method`)
 - `:vanraden1` (default): VanRaden (2008) Method 1 with shared denominator:
@@ -174,35 +208,7 @@ function grm(
 
     G = zeros(T, nid, nid)
 
-    # Per-locus codes for dosages 0, 1, 2 (rows of tab) and the scale factor
-    q = p[loci]
-    tab = Matrix{Float64}(undef, 3, nlc)
-    if method == :vanraden1
-        # Centred dosages, shared denominator 2Σpq
-        for l in 1:nlc, g in 0:2
-            tab[g+1, l] = g - 2q[l]
-        end
-        alpha = 1 / (2 * sum(q .* (1 .- q)))
-
-    elseif method == :vanraden2
-        # Standardized Z where Z[l, i] = (gt[l, i] - 2p[l]) / sqrt(2p[l](1-p[l]))
-        for l in 1:nlc, g in 0:2
-            tab[g+1, l] = (g - 2q[l]) / sqrt(2q[l] * (1 - q[l]))
-        end
-        alpha = 1 / nlc
-
-    elseif method == :dominance
-        # Dominance coding (Vitezica et al., 2013)
-        # Dosage 0 -> -2p², dosage 1 -> 2p(1-p), dosage 2 -> -2(1-p)²
-        for l in 1:nlc
-            tab[1, l] = -2 * q[l]^2
-            tab[2, l] = 2 * q[l] * (1 - q[l])
-            tab[3, l] = -2 * (1 - q[l])^2
-        end
-        alpha = 1 / sum((2 .* q .* (1 .- q)) .^ 2)
-    else
-        error("Unknown GRM method: :$method (supported: :vanraden1, :vanraden2, :dominance)")
-    end
+    tab, alpha = _grm_codes(p[loci], method)
     _grm_blocked!(G, gt, loci, tab, alpha)
 
     # Apply blending if delta > 0
@@ -307,4 +313,165 @@ function grm(
         return grm(gt; method = method, maf = maf, loci = loci, delta = delta, T = T)
     end
     return grm(gt, Float64.(p); method = method, maf = maf, loci = loci, delta = delta, T = T)
+end
+
+# ---- missing genotypes (mean imputation) --------------------------------
+
+"""
+    grm(gt::AbstractMatrix{Union{Int8, Missing}}, p::AbstractVector{Float64}; callrate = 0.0, method = :vanraden1, maf = 0.0, loci = nothing, delta = 0.0, T = Float64) -> Matrix{T}
+    grm(gt::AbstractMatrix{Union{Int8, Missing}}; callrate = 0.0, method = :vanraden1, maf = 0.0, loci = nothing, delta = 0.0, T = Float64) -> Matrix{T}
+
+Genomic relationship matrix from dosages with missing genotypes (`missing`),
+by mean imputation.
+
+- Allele frequencies, when `p` is omitted, are estimated per locus from the
+  non-missing dosages.
+- A missing dosage is given the value of its locus mean: its centred code is
+  0 for `:vanraden1` and `:vanraden2`, and 0 for `:dominance` too (the
+  Hardy–Weinberg expectation of the dominance code). ``\\mathbf{G}`` therefore
+  stays positive semi-definite.
+- The scale (``2\\sum p_k q_k`` for `:vanraden1`, the number of loci for
+  `:vanraden2`, ``\\sum (2p_k q_k)^2`` for `:dominance`) is over all the loci
+  used, whether or not an animal is missing at them.
+- `callrate` leaves out loci whose proportion of non-missing dosages is below
+  it (default `0.0`, none); it combines with `maf` and `loci`.
+
+Animals are never dropped: row and column `i` of the result are animal `i`
+(column `i` of `gt`), as [`hinv`](@ref) expects. To leave out animals with
+many missing genotypes, select them first, e.g. with [`keep_animals`](@ref).
+
+!!! note "Bias"
+    Mean imputation shrinks the relationships of an animal towards 0 in
+    proportion to its missing loci: with a fraction ``m_i`` missing at
+    random, the expected diagonal ``G_{ii}`` is about ``(1 - m_i)(1 + F_i)``,
+    and ``G_{ij}`` about ``(1 - m_i)(1 - m_j)`` times its full-data value.
+    The bias is small at the usual call rates (``m_i < 0.05``); otherwise
+    impute the genotypes (e.g. from haplotypes) before computing
+    ``\\mathbf{G}``. Pairwise scaling over the loci shared by two animals is
+    not provided: it does not give a positive semi-definite matrix.
+
+A matrix of type `Union{Int8, Missing}` without missing values gives the same
+result as the `Int8` method. Other arguments are as for the `Int8` method.
+
+# Examples
+```jldoctest
+using RelationshipMatrices
+
+gt = Union{Int8, Missing}[
+    0 1 2
+    1 missing 0
+    2 2 1
+    0 1 1
+]
+G = grm(gt)
+size(G)
+# output
+(3, 3)
+```
+"""
+function grm(
+    gt::AbstractMatrix{Union{Int8,Missing}},
+    p::AbstractVector{Float64};
+    callrate::Real = 0.0,
+    method::Symbol = :vanraden1,
+    maf::Real = 0.0,
+    loci = nothing,
+    delta::Real = 0.0,
+    T::Type{<:AbstractFloat} = Float64,
+)
+    nlc, nid = size(gt)
+    length(p) == nlc || error("length(p) != number of loci (nlc)")
+    0.0 <= delta < 1.0 || throw(ArgumentError("Blending parameter delta must be in [0, 1)"))
+    0 <= callrate <= 1 || throw(ArgumentError("callrate must lie in [0, 1]"))
+
+    # dosages with 3 for missing; the call rate of each locus
+    g3 = Matrix{Int8}(undef, nlc, nid)
+    ncall = zeros(Int, nlc)
+    bad = false
+    @inbounds for j in 1:nid, l in 1:nlc
+        x = gt[l, j]
+        if ismissing(x)
+            g3[l, j] = Int8(3)
+        else
+            bad |= !(0 <= x <= 2)
+            g3[l, j] = x
+            ncall[l] += 1
+        end
+    end
+    bad && throw(ArgumentError("Genotype dosages must be 0, 1, 2 or missing"))
+
+    loci = _grm_loci(p, maf, loci)
+    if callrate > 0
+        filter!(l -> ncall[l] >= callrate * nid, loci)
+    end
+    isempty(loci) && error("No polymorphic loci found (0 < p < 1)")
+    q = p[loci]
+    tab, alpha = _grm_codes(q, method)
+    tab = vcat(tab, zeros(1, length(loci)))        # row 4: missing, centred to 0
+    G = zeros(T, nid, nid)
+    _grm_blocked!(G, g3, loci, tab, alpha)
+    if delta > 0.0
+        G .= (one(T) - T(delta)) .* G
+        for i in 1:nid
+            G[i, i] += T(delta)
+        end
+    end
+    return G
+end
+
+function grm(
+    gt::AbstractMatrix{Union{Int8,Missing}};
+    callrate::Real = 0.0,
+    method::Symbol = :vanraden1,
+    maf::Real = 0.0,
+    loci = nothing,
+    delta::Real = 0.0,
+    T::Type{<:AbstractFloat} = Float64,
+)
+    p = _allele_freq(gt)
+    return grm(gt, p; callrate, method, maf, loci, delta, T)
+end
+
+# Allele frequency per locus from the non-missing dosages (NaN if none, so the
+# locus counts as monomorphic and is left out).
+function _allele_freq(gt::AbstractMatrix{Union{Int8,Missing}})
+    nlc, nid = size(gt)
+    s, n = zeros(nlc), zeros(Int, nlc)
+    @inbounds for j in 1:nid, l in 1:nlc
+        x = gt[l, j]
+        ismissing(x) && continue
+        s[l] += x
+        n[l] += 1
+    end
+    return s ./ (2 .* n)
+end
+
+"""
+    keep_animals(gt::AbstractMatrix{Union{Int8, Missing}}; callrate::Real = 0.9) -> Vector{Int}
+
+Indices of the animals (columns of `gt`) whose proportion of non-missing
+dosages is at least `callrate`. [`grm`](@ref) never drops animals; use this
+to select them first, and keep the selected ids aligned with the rows of
+``\\mathbf{G}`` (e.g. as `genotyped_ids` of [`hinv`](@ref)).
+
+# Examples
+```jldoctest
+using RelationshipMatrices
+
+gt = Union{Int8, Missing}[
+    0 missing 2
+    1 missing 0
+    2 2 1
+]
+keep_animals(gt; callrate = 0.9)
+# output
+2-element Vector{Int64}:
+ 1
+ 3
+```
+"""
+function keep_animals(gt::AbstractMatrix{Union{Int8,Missing}}; callrate::Real = 0.9)
+    0 <= callrate <= 1 || throw(ArgumentError("callrate must lie in [0, 1]"))
+    nlc = size(gt, 1)
+    return [j for j in axes(gt, 2) if count(!ismissing, view(gt, :, j)) >= callrate * nlc]
 end
