@@ -728,4 +728,5 @@ using BnGStructs
     include("ainv-csc.jl")
     include("grm-compact-loci.jl")
     include("grm-missing.jl")
+    include("metafounders.jl")
 end

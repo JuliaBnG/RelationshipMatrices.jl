@@ -2,6 +2,31 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.11] - 2026-12-06
+
+### Added
+- Metafounders (C4; Legarra et al., 2015), for a given metafounder
+  relationship matrix `Γ`:
+  - `ainv_mf(ped, Γ)`: sparse `(A^Γ)⁻¹` of size `(N + n_g)`, with the
+    pedigree coding of `ainv_upg` (unknown parent from metafounder `g`
+    coded `-g`, metafounder `g` at row `N + g`). Henderson's rules with
+    every parent known and `Γ⁻¹` on the metafounder block; the inbreeding
+    coefficients through `Γ` come from the algorithm of Meuwissen and Luo
+    (1992) extended to metafounders.
+  - `nrm_mf(ped, Γ)`: dense `A^Γ` by the tabular method (small pedigrees
+    and checks).
+  - `hinv(…; metafounders = Γ)`: `H⁻¹` with `(A^Γ)⁻¹` and `A₂₂^Γ`
+    (columns of `A^Γ` from a sparse Cholesky factor of `(A^Γ)⁻¹`), of
+    size `N + n_g`. `G` must be on the scale of `Γ` (`G05`, all allele
+    frequencies 0.5); this is documented, as it cannot be checked, and
+    `tune = true` is not allowed with `Γ`.
+- Validated on random pedigrees with 1–3 metafounders against the
+  explicit `A^Γ`, its inverse, the explicit `H⁻¹(Γ)`, and the closed form
+  of `H` (Legarra et al., 2009), whose genotyped block is `G*`.
+
+### Breaking changes
+- None. `hinv` without `metafounders` is unchanged.
+
 ## [v0.7.10] - 2026-12-06
 
 ### Added

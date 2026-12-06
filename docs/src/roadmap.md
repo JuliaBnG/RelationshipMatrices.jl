@@ -61,8 +61,9 @@ the closest analogues, neither in Julia. Colleau $A_{22}$ and a one-call
 $H^{-1}$ in a small, MIT-licensed pure-Julia library with doctested
 documentation are also uncommon.
 
-**Gaps.** Production single-step evaluation still needs metafounders;
-missing genotypes are handled by mean imputation in `grm` (v0.7.10). `hinv_apy` (v0.7.5) builds the APY
+**Gaps.** Metafounders take a given $\Gamma$ (`ainv_mf`, `hinv(…;
+metafounders)`, v0.7.11); estimating $\hat\Gamma$ from markers is still to
+come. Missing genotypes are handled by mean imputation in `grm` (v0.7.10). `hinv_apy` (v0.7.5) builds the APY
 $H^{-1}$ from genotypes without any dense $n_2 \times n_2$ block; the
 APY inverse itself has $n_c^2 + 2 n_c n_n$ nonzeros, and a direct solve
 of the mixed-model equations still needs iterative methods beyond that.
@@ -245,7 +246,7 @@ Validation is statistical, not only numerical.
 | v0.7 | Single-step that can be trusted: `hinv` through Cholesky with an explicit failure, $\tau$/$\omega$, tuning and APY in the same call; `renumber` and sire/dam vector methods; inbreeding by Meuwissen and Luo (1992) |
 | v0.7.x | A7 dense `grm` filters (v0.7.7); Tables.jl input, no DataFrames dependency (v0.7.6); direct CSC assembly in `ainv`; an `hinv` for APY that keeps the genotyped block sparse (`hinv_apy`, v0.7.5) |
 | v0.8 (released as v0.7.1, additions only) | B1–B2 segment-level IBD, with the input agreed with BnGsim: its gene drop already records, per gamete, the parent, the starting haplotype and the crossover positions, which with the pedigree determine founder segments. $E[I] = A$ and Hill–Weir variance validation; tutorial |
-| v0.9 | C4 metafounders (B3 ROH shipped in v0.7.2; D1 missing genotypes shipped in v0.7.10) |
+| v0.9 | $\hat\Gamma$ estimation from markers (Garcia-Baccino et al. 2017); B3 ROH shipped in v0.7.2, D1 missing genotypes in v0.7.10, C4 metafounders for a given $\Gamma$ in v0.7.11 |
 | later | A3 Colleau batching; D2, D4; Track E inverse of $D$ and sex-linked $S$ |
 
 The order puts single-step robustness first, because BnGsim's breeding
