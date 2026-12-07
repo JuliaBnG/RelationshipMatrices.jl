@@ -39,7 +39,7 @@ end
     hinv_apy_operator(ped, gt::AbstractMatrix{Int8}, p, genotyped_ids, core;
                       method = :vanraden1, maf = 0.0, loci = nothing, delta = 0.0,
                       tau = 1.0, omega = 1.0, tune = false, metafounders = nothing,
-                      diag = :exact)
+                      diag = :approx)
         -> HinvAPYOperator
 
 The ``H^{-1}`` of [`hinv_apy`](@ref), with the same arguments and the
@@ -53,11 +53,21 @@ with ``G^*_{cc}``, and a sparse triangular pair with the factor of
 ``A^{11}``. The sparse products are threaded; `x` may be a vector or a
 matrix (one column per right-hand side).
 
-`diag`: `:exact` (default) computes the diagonal of ``A_{22}^{-1}`` from
-the column norms of ``L_{11}^{-1}A^{12}``, built once in sparse form;
-`:approx` uses the diagonal of the block ``A^{22}`` instead, which is
-cheap but only good enough for a preconditioner. `diag(H)` returns the
-stored diagonal.
+`diag`: the diagonal of ``H^{-1}``, which iterative solvers use for the
+preconditioner. On the genotyped rows it needs ``\\operatorname{diag}(A_{22}^{-1})``:
+
+- `:approx` (default) takes ``\\operatorname{diag}(A^{22})``, the block of
+  ``A^{-1}``, in its place. This costs nothing, and it affects only the
+  preconditioner, not the solution.
+- `:exact` computes ``\\operatorname{diag}(A_{22}^{-1})`` from the column
+  norms of ``L_{11}^{-1}A^{12}``, built once in sparse form. Its cost
+  depends on the fill of the factor of ``A^{11}``: negligible on a
+  livestock pedigree (0.5 M nonzeros at N = 143k), but 571 s against
+  42 s for `:approx` on a synthetic random-mating pedigree whose factor
+  has 90 M nonzeros.
+
+`diag(H)` returns the stored diagonal, which equals
+`diag(hinv_apy(…))` only with `:exact`.
 """
 function hinv_apy_operator(
     ped,
@@ -73,7 +83,7 @@ function hinv_apy_operator(
     omega::Real = 1.0,
     tune::Bool = false,
     metafounders::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
-    diag::Symbol = :exact,
+    diag::Symbol = :approx,
 )
     diag in (:exact, :approx) || throw(ArgumentError("diag must be :exact or :approx"))
     S = _hinv_apy_setup(ped, gt, p, genotyped_ids, core; method, maf, loci, delta, tau,

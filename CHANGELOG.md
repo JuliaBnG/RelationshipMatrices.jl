@@ -15,18 +15,40 @@ All notable changes to `RelationshipMatrices.jl` will be documented in this file
   - It supports `mul!(y, H, x)` and `H * x` (vectors or matrices; the
     sparse products are threaded), `diag(H)`, `size` and `eltype`.
   - Metafounders work as in `hinv_apy`.
-  - `diag = :exact` (default) or `:approx`. The latter uses diag(A²²)
-    for the genotyped animals, which is good enough for a preconditioner.
+  - `diag = :approx` (default) uses diag(A²²) on the genotyped rows in
+    place of diag(A₂₂⁻¹). It affects only the preconditioner. `:exact`
+    computes it from the sparse `L₁₁⁻¹A¹²`, which costs time when the
+    factor of `A¹¹` has much fill.
 
 ### Changed
 - `hinv_apy` and the operator share one setup step. The results of
   `hinv_apy` are unchanged.
 
 ### Validation
-- Products with vectors and matrices, and the diagonal, equal
-  `hinv_apy(…)` to 1e-10 relative. Checked with blending, tuning, τ/ω,
-  both codings, a full and a reduced core, metafounders, and every
+- Products with vectors and matrices, and the diagonal (`:exact`),
+  equal `hinv_apy(…)` to 1e-10 relative. Checked with blending, tuning,
+  τ/ω, both codings, a full and a reduced core, metafounders, and every
   animal genotyped.
+- NSG year 0 (N = 142 626, n₂ = 12 000, 50 000 loci, core 3 000,
+  δ = 0.05; svr, 16 threads):
+
+  | | Explicit `hinv_apy` | Operator |
+  |---|---|---|
+  | build | 41 s, 145 M nonzeros | 12.8 s |
+  | peak memory | 15.9 GiB | 4.5 GiB |
+  | product | | 0.027 s |
+
+  A single-step solution with the operator equals the explicit one to
+  8.4e-12. All ten PBLUP and direct–maternal systems converge to 1e-8 in
+  47–331 PCG iterations (Breeding 0.7.4).
+- Synthetic random-mating pedigree (N = 122 000, n₂ = 40 000, n_c = 5 000,
+  50 000 loci; amd, 16 threads, 93 GB):
+  - the explicit `hinv_apy` was killed for lack of memory after
+    2 h 18 min, at 96.6 GB;
+  - the operator built in 42 s (`diag = :approx`), with P at 1.4 GB, and
+    took 0.15 s per product (0.23 s with two right-hand sides);
+  - its factor of `A¹¹` has 90 M nonzeros, which is why `:exact` took
+    571 s.
 
 ## [v0.7.12] - 2026-12-06
 
