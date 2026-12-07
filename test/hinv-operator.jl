@@ -28,7 +28,7 @@
         (:vanraden1, 0.1, 1.3, 0.6, true, core), (:vanraden2, 0.05, 1.0, 1.0, true, core),
         (:vanraden1, 0.0, 1.0, 1.0, false, core), (:vanraden1, 0.05, 1.0, 1.0, false, 1:n2))
         Ha = hinv_apy(ped, gt, p, gen, cr; method, delta, tau, omega, tune)
-        op = hinv_apy_operator(ped, gt, p, gen, cr; method, delta, tau, omega, tune)
+        op = hinv_apy_operator(ped, gt, p, gen, cr; method, delta, tau, omega, tune, diag = :exact)
         @test size(op) == size(Ha) && eltype(op) == Float64
         x = randn(rng, N)
         X = randn(rng, N, 3)
@@ -39,7 +39,7 @@
         @test mul!(y, op, x) ≈ Ha * x                      # y is overwritten
         @test diag(op) ≈ diag(Ha) atol = 1e-10 * sc
         # approximate diagonal: exact off the genotyped rows
-        da = diag(hinv_apy_operator(ped, gt, p, gen, cr; method, delta, tau, omega, tune, diag = :approx))
+        da = diag(hinv_apy_operator(ped, gt, p, gen, cr; method, delta, tau, omega, tune))   # default :approx
         ng = setdiff(1:N, gen)
         @test da[ng] ≈ diag(Ha)[ng]
     end
@@ -50,7 +50,7 @@
     Γ = [0.5 0.3; 0.3 0.6]
     for (delta, cr) in ((0.0, core), (0.05, core), (0.05, 1:n2))
         Ha = hinv_apy(ped2, gt2, p5, gen, cr; delta, metafounders = Γ)
-        op = hinv_apy_operator(ped2, gt2, p5, gen, cr; delta, metafounders = Γ)
+        op = hinv_apy_operator(ped2, gt2, p5, gen, cr; delta, metafounders = Γ, diag = :exact)
         @test size(op) == (N + 2, N + 2)
         X = randn(rng, N + 2, 2)
         @test maximum(abs, op * X - Ha * X) < 1e-10 * maximum(abs, Ha) * maximum(abs, X)
@@ -60,7 +60,7 @@
     gall = collect(1:N)
     gtall = dosage
     Ha = hinv_apy(ped, gtall, p, gall, 1:150; delta = 0.05)
-    op = hinv_apy_operator(ped, gtall, p, gall, 1:150; delta = 0.05)
+    op = hinv_apy_operator(ped, gtall, p, gall, 1:150; delta = 0.05, diag = :exact)
     x = randn(rng, N)
     @test op * x ≈ Ha * x
     @test diag(op) ≈ diag(Ha)
