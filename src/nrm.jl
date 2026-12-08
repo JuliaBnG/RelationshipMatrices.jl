@@ -82,6 +82,19 @@ Calculate the relationship submatrix \$A_{22}\$ for a subset of individuals `ids
 
 Avoids materializing the full \$N \\times N\$ pedigree matrix by performing backward-forward passes across the pedigree, reducing memory consumption from \$O(N^2)\$ to \$O(N + n_2^2)\$ where \$n_2 = \\text{length}(ids)\$. This is especially useful for single-step GBLUP where only genotyped individuals need pedigree relationships.
 
+# Algorithm and performance
+The pedigree is first pruned to `ids` and their ancestors. Columns are
+computed in blocks that share one backward and one forward pass, with the
+block's values of each animal stored together; the block size (1–16) keeps
+each task's work array within about 6 MiB, because the passes are bound by
+memory traffic. Passes are limited to the index range the block's targets
+and their ancestors can reach. Blocks run on the available threads. The
+result is exactly symmetric (the lower triangle is copied onto the upper).
+
+On a real pedigree of 237,154 animals, A₂₂ of 20,000 animals took 2.2–3.4 s
+on 8 threads (4–6 times faster than version 0.7.14) and allocated 3.3 GB
+(the result is 3.2 GB) instead of 117 GB (`bench/nrm-subset.jl`).
+
 # Arguments
 - `ped`: Full pedigree table with `:sire` and `:dam` columns containing all individuals and their ancestors.
 - `ids::AbstractVector{<:Integer}`: Indices of target individuals (1-based row numbers in `ped`).
@@ -113,7 +126,9 @@ function nrm(ped, ids::AbstractVector{<:Integer}; T::Type{<:AbstractFloat} = Flo
 end
 
 # Colleau `nrm(ped, ids)` on a pedigree the caller has already validated.
-function _nrm_subset(ped, ids::AbstractVector{<:Integer}, ::Type{T}) where {T<:AbstractFloat}
+# Reference implementation (the engine of nrm(ped, ids) up to 0.7.14), kept for
+# the tests: one column at a time over the whole pedigree.
+function _nrm_subset_colleau(ped, ids::AbstractVector{<:Integer}, ::Type{T}) where {T<:AbstractFloat}
     N = _nrows(ped)
     n2 = length(ids)
 
