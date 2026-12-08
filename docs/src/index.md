@@ -138,7 +138,7 @@ G = grm(haplotype, locus_set; p = allele_frequencies)
 | [`validate_pedigree`](@ref) | Validates pedigree table structure, parent coding, and ordering |
 | [`nrm`](@ref) | Computes full dense numerator relationship matrix $A$, or submatrix $A_{22}$ via Colleau's method |
 | [`ainv`](@ref) / [`Ainv`](@ref) | Computes sparse inverse numerator relationship matrix $A^{-1}$ via Henderson's direct method |
-| [`nrm_diag`](@ref) | Calculates diagonal elements ($1 + F_i$) of $A$ in parallel |
+| [`nrm_diag`](@ref) | Diagonal elements ($1 + F_i$) of $A$, by sire (Colleau with Meuwissen–Luo tracing), threaded |
 | [`kinship`](@ref) | Computes additive relationship coefficient $A_{ij}$ for single pairs or lists of pairs |
 | [`hinv`](@ref) / [`Hinv`](@ref) | Computes sparse inverse relationship matrix $H^{-1}$ for single-step GBLUP |
 | [`grm`](@ref) | Computes genomic relationship matrix $G$ (VanRaden 1, VanRaden 2, Dominance) |

@@ -1,7 +1,7 @@
 """
     nrm_diag(ped; m::Integer = -1) -> Vector{Float64}
 
-Calculate the diagonal elements of the numerator relationship matrix (\$A\$) by the algorithm of Meuwissen and Luo (1992).
+Calculate the diagonal elements of the numerator relationship matrix (\$A\$), one sire at a time, by Colleau's (2002) indirect method combined with the ancestor tracing of Meuwissen and Luo (1992).
 
 Each diagonal element equals \$A_{ii} = 1 + F_i\$, where \$F_i\$ is Wright's inbreeding coefficient for individual \$i\$. The inbreeding coefficient is half the additive relationship between the parents:
 \$F_i = 0.5 A_{sire_i, dam_i}\$.
@@ -24,8 +24,27 @@ F = nrm_diag(ped) .- 1.0
 # Returns
 - `Vector{Float64}`: A vector of length `N` (or `m`) where entry `i` is \$1 + F_i\$.
 
-# Performance Note
-Calculations run concurrently across available threads using memoization. Set `JULIA_NUM_THREADS` to speed up large pedigrees.
+# Algorithm and performance
+With \$A = LDL'\$, an offspring of `s` and `d` has \$F = A_{sd}/2\$. The
+animals are taken in order of pedigree depth, and within a depth by sire:
+for each sire, \$L_{s\\cdot}\$ is traced once, and \$A_{sd}\$ for all of its
+mates follows either from one forward pass \$L(DL_{s\\cdot}')\$ over the
+index range of its ancestors and mates (Colleau, 2002, by sire as in
+Sargolzaei, Iwaisaki and Colleau, 2005) or from tracing each mate's
+ancestors (Meuwissen and Luo, 1992, with a binary heap). The cheaper of the
+two is chosen per sire from an estimate of the number of ancestors. Full
+sibs share one computation.
+
+Sires within a depth run on the available threads; the result does not
+depend on the number of threads. Work arrays take about 25 bytes per
+animal per thread (fewer threads are used if they would exceed 2 GiB).
+
+On simulated pedigrees of 2·10⁴–4·10⁵ animals this was, on one thread,
+1.3–27 times faster than Meuwissen and Luo with a binary heap (the method
+of version 0.7.13) and 13–425 times faster than the original Meuwissen and
+Luo (1992) where that was timed; 8 threads gave a further factor of up to
+8 (`bench/inbreeding/README.md`). Results agree with
+\$\\operatorname{diag}(A)\$ to rounding.
 
 # Examples
 ```jldoctest
@@ -54,10 +73,11 @@ end
 # `nrm_diag` on a pedigree the caller has already validated.
 function _nrm_diag(ped, m)
     N = m == -1 ? _nrows(ped) : Int(m)
-    return _meuwissen_luo(_column(ped, :sire), _column(ped, :dam), N)
+    return _inbreeding_by_sire(_column(ped, :sire), _column(ped, :dam), N)
 end
 
-# Diagonal of A for animals 1:N by the algorithm of Meuwissen and Luo (1992):
+# Reference implementation (the engine of nrm_diag up to 0.7.13), kept for the
+# tests. Diagonal of A for animals 1:N by the algorithm of Meuwissen and Luo (1992):
 # A_ii = Σ_j L_ij² D_j, where row i of L (the contributions of the ancestors
 # of i) is built by visiting ancestors from the youngest to the oldest, and
 # D_j = 1 - (A_ss + A_dd)/4 is the Mendelian sampling variance of j. Parents
