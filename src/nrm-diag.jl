@@ -26,24 +26,29 @@ F = nrm_diag(ped) .- 1.0
 
 # Algorithm and performance
 With \$A = LDL'\$, an offspring of `s` and `d` has \$F = A_{sd}/2\$. The
-animals are taken in order of pedigree depth, and within a depth by sire:
-for each sire, \$L_{s\\cdot}\$ is traced once, and \$A_{sd}\$ for all of its
-mates follows either from one forward pass \$L(DL_{s\\cdot}')\$ over the
-index range of its ancestors and mates (Colleau, 2002, by sire as in
-Sargolzaei, Iwaisaki and Colleau, 2005) or from tracing each mate's
-ancestors (Meuwissen and Luo, 1992, with a binary heap). The cheaper of the
-two is chosen per sire from an estimate of the number of ancestors. Full
-sibs share one computation.
+animals are taken in order of pedigree depth, and within a depth by sire.
+For each sire, \$L_{s\\cdot}\$ is traced once over its ancestors (a binary
+heap as in Meuwissen and Luo, 1992, switching to a contiguous scan when
+that is cheaper). \$A_{sd}\$ for all of its mates then follows either from
+the memoised recursion of Huang et al. (2026), evaluated only at the mates
+and their ancestors and shared among the mates, or from one forward pass
+\$L(DL_{s\\cdot}')\$ over the index range of its ancestors and mates
+(Colleau, 2002, by sire as in Sargolzaei, Iwaisaki and Colleau, 2005). The
+recursion is used when an upper bound on its work fits a budget, and is
+otherwise tried under the budget while such tries mostly succeed. Full sibs
+share one computation.
 
 Sires within a depth run on the available threads; the result does not
-depend on the number of threads. Work arrays take about 25 bytes per
+depend on the number of threads. Work arrays take about 17 bytes per
 animal per thread (fewer threads are used if they would exceed 2 GiB).
 
-On simulated pedigrees of 2·10⁴–4·10⁵ animals this was, on one thread,
-1.3–27 times faster than Meuwissen and Luo with a binary heap (the method
-of version 0.7.13) and 13–425 times faster than the original Meuwissen and
-Luo (1992) where that was timed; 8 threads gave a further factor of up to
-8 (`bench/inbreeding/README.md`). Results agree with
+On a real pedigree of 237,154 animals (many sires with few mates) this
+took 1.9 s on one thread and 0.31 s on 8, 3.4 and 3.1 times faster than
+version 0.7.15. On simulated pedigrees of 2·10⁴–4·10⁵ animals it was up to
+1.5 times faster than 0.7.15, except on deep pedigrees (30–200
+generations), where it was up to 1.35 times slower; against the original Meuwissen and
+Luo (1992) it was 13–425 times faster where that was timed
+(`bench/inbreeding/README.md`). Results agree with
 \$\\operatorname{diag}(A)\$ to rounding.
 
 # Examples
