@@ -731,4 +731,5 @@ using BnGStructs
     include("metafounders.jl")
     include("gamma.jl")
     include("hinv-operator.jl")
+    include("inbreeding.jl")
 end

@@ -2,6 +2,33 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.14] - 2026-12-08
+
+### Changed
+- `nrm_diag` (and so `ainv`, `nrm` and `hinv_apy`, which use it for the
+  inbreeding coefficients) computes F one sire at a time: Colleau's
+  (2002) indirect method, by sire as in Sargolzaei, Iwaisaki and Colleau
+  (2005), combined with the Meuwissen and Luo (1992) ancestor trace. Per
+  sire, the backward and forward passes are each chosen by estimated
+  cost. Sires of one pedigree depth run on the available threads; the
+  result does not depend on the thread count.
+  - On simulated pedigrees of 2·10⁴–4·10⁵ animals: 1.3–27 times faster
+    than 0.7.13 on one thread, and up to 83 times on 8 threads (420,000
+    animals: 60 s → 3.8 s on one thread, 1.1 s on 8).
+  - Results equal 0.7.13 and `diag(nrm(ped))` to rounding (≤ 1e-13).
+  - Work arrays take about 25 bytes per animal and thread.
+
+### Fixed
+- The `nrm_diag` docstring said the computation was threaded with
+  memoization; up to 0.7.13 it was single-threaded (Meuwissen and Luo
+  with a binary heap and a full-sib cache).
+
+### Added
+- `bench/inbreeding/`: the original Meuwissen and Luo (1992), the
+  candidates compared, and the timings (`README.md` there).
+- Tests of `nrm_diag` against the dense A and the 0.7.13 engine
+  (`test/inbreeding.jl`), including selfing and full sibs out of order.
+
 ## [v0.7.13] - 2026-12-06
 
 ### Added
