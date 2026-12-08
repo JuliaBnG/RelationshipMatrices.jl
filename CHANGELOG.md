@@ -2,6 +2,30 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.16] - 2026-12-08
+
+### Changed
+- `nrm_diag` (and so `ainv`, `nrm`, `hinv_apy` and `nrm(ped, ids)`, which use
+  it) adds the memoised forward recursion of Huang et al. (2026, Genet Sel
+  Evol 58, doi:10.1186/s12711-026-01035-y) to the by-sire engine of 0.7.14:
+  per sire, A[s, d] for all mates is evaluated only at the mates and their
+  ancestors (shared among the mates, with two prunings) or, when that would
+  cost more, by the Colleau forward pass. The recursion replaces the
+  per-mate heap traces. The backward heap trace now switches to a
+  contiguous scan mid-way when that becomes cheaper, without repeating work.
+  The choice of the recursion is guaranteed by an upper bound or learned
+  from the previous depth block; it depends only on the pedigree, so results
+  still do not depend on the number of threads.
+  - Real pedigree of 237,154 animals: 6.4 s → 1.9 s on one thread, 0.96 s →
+    0.31 s on 8 threads (Huang et al.'s method alone, in Julia: 1.9 s and
+    0.39 s).
+  - Simulated pedigrees of 2·10⁴–4·10⁵ animals: up to 1.5 times faster;
+    deep pedigrees (30–200 generations) up to 1.35 times slower than 0.7.15,
+    and 2–4 times faster than Huang et al.'s method alone.
+  - Work arrays take about 17 bytes per animal and thread (was 25).
+- `bench/inbreeding/huang2026.jl`: Huang et al.'s method written from the
+  paper, for comparison.
+
 ## [v0.7.15] - 2026-12-08
 
 ### Changed
