@@ -2,6 +2,23 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.15] - 2026-12-08
+
+### Changed
+- `nrm(ped, ids)` (A₂₂, also used by `hinv` without metafounders) prunes the
+  pedigree to `ids` and their ancestors and computes the columns in blocks
+  that share one backward and one forward pass, with no allocation inside
+  the passes and passes limited to the reachable index range. The block size
+  (1–16) keeps each task's work array within about 6 MiB, because the passes
+  are bound by memory traffic.
+  - On a real pedigree of 237,154 animals, A₂₂ of 20,000 animals: 2.2–3.4 s
+    on 8 threads (4–6 times faster than 0.7.14) and 12–15 s on one (2–2.5
+    times); 3.3 GB allocated (the result is 3.2 GB) instead of 117 GB.
+  - The result is exactly symmetric (0.7.14 differed from its transpose by up
+    to one rounding step) and equals 0.7.14 to rounding (≤ 4.4e-16).
+- The 0.7.14 engine is kept as the internal `_nrm_subset_colleau`, for the
+  tests and `bench/nrm-subset.jl`.
+
 ## [v0.7.14] - 2026-12-08
 
 ### Changed

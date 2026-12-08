@@ -8,6 +8,7 @@ using Statistics
 include("threads.jl")
 include("pedigree.jl")
 include("nrm.jl")
+include("nrm-subset.jl")
 include("nrm-diag.jl")
 include("inbreeding.jl")
 include("kinship.jl")
