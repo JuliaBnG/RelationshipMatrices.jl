@@ -1,5 +1,5 @@
 """
-    nrm(ped; T::Type{<:AbstractFloat} = Float64) -> Matrix{T}
+    nrm(ped; T::Type{<:AbstractFloat} = Float64, yob = nothing) -> Matrix{T}
 
 Calculate the full numerator relationship matrix (\$A\$, also known as the additive relationship matrix) from pedigree data.
 
@@ -22,6 +22,12 @@ Allocates a dense \$N \\times N\$ matrix (e.g. 8 GB for \$N = 31{,}622\$ in `Flo
 # Arguments
 - `ped`: Pedigree table meeting the requirements above.
 - `T::Type{<:AbstractFloat}`: Element type of the output matrix (default: `Float64`).
+- `yob`: birth year of every animal of `ped`, or `nothing` (default). With
+  `yob`, unknown parents follow VanRaden's (1992) assumption as in
+  Aguilar and Misztal (2008) and `inbupgf90 --yob`. An unknown parent of an
+  animal born in year \$y\$ is related to every other animal by \$2\\bar F_y\$,
+  the mean inbreeding of the animals of that year with both parents known,
+  at its fixed point. See [`vanraden_fbar`](@ref).
 
 # Returns
 - `Matrix{T}`: Dense \$N \\times N\$ numerator relationship matrix.
@@ -44,8 +50,9 @@ A = nrm(ped)
  0.75  0.25  0.75  1.25
 ```
 """
-function nrm(ped; T::Type{<:AbstractFloat} = Float64)
+function nrm(ped; T::Type{<:AbstractFloat} = Float64, yob = nothing)
     validate_pedigree(ped)
+    yob === nothing || return _nrm_vanraden_dense(ped, yob, T)
     N = _nrows(ped)
     ped_matrix = _parent_matrix(ped)
 
@@ -76,7 +83,7 @@ function nrm(ped; T::Type{<:AbstractFloat} = Float64)
 end
 
 """
-    nrm(ped, ids::AbstractVector{<:Integer}; T::Type{<:AbstractFloat} = Float64) -> Matrix{T}
+    nrm(ped, ids::AbstractVector{<:Integer}; T::Type{<:AbstractFloat} = Float64, yob = nothing) -> Matrix{T}
 
 Calculate the relationship submatrix \$A_{22}\$ for a subset of individuals `ids` using Colleau's (2002) indirect algorithm.
 
@@ -99,6 +106,12 @@ on 8 threads (4–6 times faster than version 0.7.14) and allocated 3.3 GB
 - `ped`: Full pedigree table with `:sire` and `:dam` columns containing all individuals and their ancestors.
 - `ids::AbstractVector{<:Integer}`: Indices of target individuals (1-based row numbers in `ped`).
 - `T::Type{<:AbstractFloat}`: Floating point precision of the output matrix (default: `Float64`).
+- `yob`: birth year of every animal of `ped`, or `nothing` (default). With
+  `yob`, unknown parents follow VanRaden's (1992) assumption as in
+  Aguilar and Misztal (2008) and `inbupgf90 --yob`. An unknown parent of an
+  animal born in year \$y\$ is related to every other animal by \$2\\bar F_y\$,
+  the mean inbreeding of the animals of that year with both parents known,
+  at its fixed point. See [`vanraden_fbar`](@ref).
 
 # Returns
 - `Matrix{T}`: Dense \$n_2 \\times n_2\$ relationship submatrix where row `k` and column `l` correspond to `ids[k]` and `ids[l]`.
@@ -120,8 +133,9 @@ A22 = nrm(ped, [3, 4])
  0.75  1.25
 ```
 """
-function nrm(ped, ids::AbstractVector{<:Integer}; T::Type{<:AbstractFloat} = Float64)
+function nrm(ped, ids::AbstractVector{<:Integer}; T::Type{<:AbstractFloat} = Float64, yob = nothing)
     validate_pedigree(ped)
+    yob === nothing || return _nrm_vanraden(ped, ids, yob, T)
     return _nrm_subset(ped, ids, T)
 end
 

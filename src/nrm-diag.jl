@@ -1,5 +1,5 @@
 """
-    nrm_diag(ped; m::Integer = -1) -> Vector{Float64}
+    nrm_diag(ped; m::Integer = -1, yob = nothing) -> Vector{Float64}
 
 Calculate the diagonal elements of the numerator relationship matrix (\$A\$), one sire at a time, by Colleau's (2002) indirect method combined with the ancestor tracing of Meuwissen and Luo (1992).
 
@@ -20,6 +20,12 @@ F = nrm_diag(ped) .- 1.0
 # Arguments
 - `ped`: Pedigree table meeting the requirements above.
 - `m::Integer`: Optional upper limit individual index. If specified and positive, computes diagonals only for individuals `1:m` (default: `-1`, computing for all individuals `1:N`).
+- `yob`: birth year of every animal of `ped`, or `nothing` (default). With
+  `yob`, unknown parents follow VanRaden's (1992) assumption as in
+  Aguilar and Misztal (2008) and `inbupgf90 --yob`. An unknown parent of an
+  animal born in year \$y\$ is related to every other animal by \$2\\bar F_y\$,
+  the mean inbreeding of the animals of that year with both parents known,
+  at its fixed point. See [`vanraden_fbar`](@ref). This uses a simpler engine (ancestor tracing of Meuwissen and Luo, 1992) than the default.
 
 # Returns
 - `Vector{Float64}`: A vector of length `N` (or `m`) where entry `i` is \$1 + F_i\$.
@@ -70,8 +76,12 @@ diag_A = nrm_diag(ped)
  1.25
 ```
 """
-function nrm_diag(ped; m = -1)
+function nrm_diag(ped; m = -1, yob = nothing)
     validate_pedigree(ped)
+    if yob !== nothing
+        F = _vr_parts(ped, yob).F
+        return 1 .+ (m == -1 ? F : F[1:m])
+    end
     return _nrm_diag(ped, m)
 end
 

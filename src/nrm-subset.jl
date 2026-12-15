@@ -20,7 +20,9 @@ const _A22_CACHE = 6 * 2^20
 # many bytes by using fewer tasks on very large pedigrees.
 const _A22_MAXWORK = 2^31
 
-function _nrm_subset(ped, ids::AbstractVector{<:Integer}, ::Type{T}) where {T<:AbstractFloat}
+# `D`: Mendelian sampling variances of all N animals to use in place of the
+# usual ones (VanRaden's unknown parents, `_nrm_vanraden`)
+function _nrm_subset(ped, ids::AbstractVector{<:Integer}, ::Type{T}; D::Union{Nothing,Vector{Float64}} = nothing) where {T<:AbstractFloat}
     N = _nrows(ped)
     n2 = length(ids)
     for id in ids
@@ -61,12 +63,13 @@ function _nrm_subset(ped, ids::AbstractVector{<:Integer}, ::Type{T}) where {T<:A
     np = n                            # not reassigned below (closure capture)
 
     # Mendelian sampling variances, and the oldest ancestor of each animal
-    K = _nrm_diag((sire = sire, dam = dam), n)
+    Dg = D
+    K = Dg === nothing ? _nrm_diag((sire = sire, dam = dam), n) : Float64[]
     D = Vector{Float64}(undef, n)
     lomin = Vector{Int32}(undef, n)
     @inbounds for i = 1:n
         s, d = sire[i], dam[i]
-        D[i] = 1.0 - 0.25 * ((s > 0 ? K[s] : 0.0) + (d > 0 ? K[d] : 0.0))
+        D[i] = Dg === nothing ? 1.0 - 0.25 * ((s > 0 ? K[s] : 0.0) + (d > 0 ? K[d] : 0.0)) : Dg[old[i]]
         l = Int32(i)
         s > 0 && (l = min(l, lomin[s]))
         d > 0 && (l = min(l, lomin[d]))

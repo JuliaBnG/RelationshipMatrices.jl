@@ -2,6 +2,35 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.17] - unreleased
+
+### Added
+- `yob` keyword of `nrm`, `nrm(ped, ids)` and `nrm_diag`, and
+  `vanraden_fbar`: unknown parents under VanRaden's (1992) assumption, as in
+  Aguilar and Misztal (2008, J Dairy Sci 91:1669) and `inbupgf90 --yob`.
+  - An unknown parent of an animal born in year y is related to every other
+    animal by 2F̄_y, where F̄_y is the mean inbreeding of the animals of that
+    year with both parents known (0 if there are none).
+  - Animals with an unknown parent then have F = F̄_y, and they are related
+    to all others.
+  - The means depend on the inbreeding they imply. Everything is affine in
+    them, so the fixed point is solved exactly; `inbupgf90` iterates
+    `--niter` rounds, 1 by default.
+- Engine: with L = I − P, L A L′ is the usual diagonal plus a term of rank at
+  most the number of years.
+  - A[ids, ids] is the Colleau subset engine with modified Mendelian
+    sampling variances, plus that low-rank term.
+  - F comes from ancestor tracing (Meuwissen and Luo 1992), with every
+    quantity affine in the yearly means. The tuned `nrm_diag` engine is not
+    used.
+  - Simulated pedigrees of 10⁵ and 2·10⁵ animals: F̄ in 0.09 and 2.0 s;
+    A₂₂ of 2,000 animals in 0.15 and 2.1 s (one thread).
+- Validation: F agrees with `inbupgf90` 1.49 (`--yob --niter 20`) to its
+  7-decimal output on a simulated pedigree of 1,200 animals, 25 % of
+  parents unknown. A agrees with the tabular recursion to rounding.
+  GENCONT-2's `Amatrix vanraden` could not be used: it did not finish,
+  even on a 12-animal pedigree.
+
 ## [v0.7.16] - 2026-12-08
 
 ### Changed
