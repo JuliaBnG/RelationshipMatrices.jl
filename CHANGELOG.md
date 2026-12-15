@@ -2,7 +2,7 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
-## [v0.7.18] - unreleased
+## [v0.7.18] - 2026-12-15
 
 ### Added
 - `fgla`, `segregation_indicators` and `founder_alleles`: the IBD
@@ -25,7 +25,9 @@ All notable changes to `RelationshipMatrices.jl` will be documented in this file
   - On the FGla example (4,615 animals, 1,488 SNPs), the indicators are
     identical. With the same seed, Gla and F of the 100 listed animals agree
     with FGla.jl's Float32 output to 6e-8 (two seeds).
-  - Indicators for 4,615 animals take 0.36 s.
+  - The indicators for 4,615 animals take 0.10 s once compiled (4
+    threads). End to end, including startup and file reading, the example
+    takes 4.5 s, against 17 s for FGla.jl.
 - `Random` is now a dependency (standard library).
 
 ## [v0.7.17] - 2026-12-15
