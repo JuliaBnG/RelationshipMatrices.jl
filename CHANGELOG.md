@@ -2,7 +2,7 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
-## [v0.7.17] - unreleased
+## [v0.7.17] - 2026-12-15
 
 ### Added
 - `yob` keyword of `nrm`, `nrm(ped, ids)` and `nrm_diag`, and
