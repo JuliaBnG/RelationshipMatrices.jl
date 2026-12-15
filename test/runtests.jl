@@ -734,4 +734,5 @@ using BnGStructs
     include("inbreeding.jl")
     include("nrm-subset.jl")
     include("vanraden.jl")
+    include("fgla.jl")
 end

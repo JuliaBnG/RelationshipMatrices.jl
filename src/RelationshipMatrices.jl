@@ -4,6 +4,7 @@ using Tables
 using LinearAlgebra
 using SparseArrays
 using Statistics
+using Random: AbstractRNG, default_rng
 
 include("threads.jl")
 include("pedigree.jl")
@@ -28,6 +29,7 @@ include("hinv-operator.jl")
 include("drm.jl")
 include("partial.jl")
 include("vanraden.jl")
+include("fgla.jl")
 
 # sire/dam vector methods (see `validate_pedigree(sire, dam)`)
 const _ParentVec = AbstractVector{<:Integer}
@@ -40,7 +42,7 @@ hinv(sire::_ParentVec, dam::_ParentVec, G::AbstractMatrix{<:Real}, ids::Abstract
     hinv(_ped(sire, dam), G, ids; kw...)
 kinship(sire::_ParentVec, dam::_ParentVec, i::Integer, j::Integer) = kinship(_ped(sire, dam), i, j)
 
-export nrm, nrm_diag, vanraden_fbar, Ainv, ainv, grm, keep_animals, irm, irm_locus, kinship,
+export nrm, nrm_diag, vanraden_fbar, segregation_indicators, founder_alleles, fgla, Ainv, ainv, grm, keep_animals, irm, irm_locus, kinship,
     validate_pedigree, hinv, Hinv, ainv_upg, group_contributions, ainv_smgs, ainv_mf, nrm_mf, gamma_hat, HinvAPYOperator, hinv_apy_operator,
     tune_grm, apy_ginv, hinv_apy, drm, epistatic_grm, partial_nrm, breed_composition,
     segregation_coefficients, renumber,
