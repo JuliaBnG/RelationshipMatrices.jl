@@ -2,6 +2,32 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.18] - unreleased
+
+### Added
+- `fgla`, `segregation_indicators` and `founder_alleles`: the IBD
+  relationship matrix Gla from pedigree and SNP genotypes by linkage
+  analysis (FGla; Meuwissen, Yu and Berg 2025, Genet Sel Evol).
+  - Heterozygotes are phased from homozygous genotyped parents. A gamete
+    gets an indicator where its parent is a phased heterozygote.
+  - Indicators are filled in along the chromosome by the Viterbi path. The
+    error rate is 0.05, and switches have probability 1 cM per Mb. Gametes
+    with more than 10 switches are reset to unknown.
+  - Founder alleles are traced back through the indicators. Where an
+    indicator is unknown, the parent's gamete is drawn at random, once per
+    gamete and SNP. `irm` of the labels is Gla.
+  - One chromosome at a time. Input is matrices; there is no file I/O.
+- Written from the method and from Theo Meuwissen's FGla.jl
+  (github.com/theomeuwissen/FGla), whose steps, constants and order of
+  random draws it follows.
+  - The Viterbi probabilities are rescaled by powers of 2, so long
+    chromosomes cannot underflow. Results are otherwise unchanged.
+  - On the FGla example (4,615 animals, 1,488 SNPs), the indicators are
+    identical. With the same seed, Gla and F of the 100 listed animals agree
+    with FGla.jl's Float32 output to 6e-8 (two seeds).
+  - Indicators for 4,615 animals take 0.36 s.
+- `Random` is now a dependency (standard library).
+
 ## [v0.7.17] - 2026-12-15
 
 ### Added

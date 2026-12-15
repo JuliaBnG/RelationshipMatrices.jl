@@ -143,3 +143,5 @@ G = grm(haplotype, locus_set; p = allele_frequencies)
 | [`hinv`](@ref) / [`Hinv`](@ref) | Computes sparse inverse relationship matrix $H^{-1}$ for single-step GBLUP |
 | [`grm`](@ref) | Computes genomic relationship matrix $G$ (VanRaden 1, VanRaden 2, Dominance) |
 | [`irm`](@ref) / [`irm_locus`](@ref) | Computes realized identity-by-descent relationship matrix from founder allele labels |
+| [`vanraden_fbar`](@ref) | Yearly mean inbreeding for unknown parents under VanRaden's assumption (`yob` keyword of `nrm`, `nrm_diag`) |
+| [`fgla`](@ref) | IBD relationship matrix Gla from pedigree and SNP genotypes by linkage analysis (FGla), via [`segregation_indicators`](@ref) and [`founder_alleles`](@ref) |
