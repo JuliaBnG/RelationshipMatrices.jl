@@ -66,4 +66,18 @@
     @test diag(op) ≈ diag(Ha)
     @test_throws ArgumentError hinv_apy_operator(ped, gt, p, gen, core; diag = :none)
     @test_throws DimensionMismatch op * randn(rng, N + 1)
+    # every genotyped animal in the core: P has no columns
+    Ha = hinv_apy(ped, gtall, p, gall, gall; delta = 0.05)
+    op = hinv_apy_operator(ped, gtall, p, gall, gall; delta = 0.05, diag = :exact)
+    X = randn(rng, N, 3)
+    @test op * X ≈ Ha * X
+    @test diag(op) ≈ diag(Ha)
+    # the threaded dense kernels against BLAS, also with fewer columns than
+    # threads and with none
+    for (r, c) in ((37, 53), (40, 1), (25, 0)), k in (1, 2, 3)
+        A = randn(rng, r, c)
+        x, z = randn(rng, r, k), randn(rng, c, k)
+        @test RelationshipMatrices._dtmul!(zeros(c, k), A, x) ≈ A' * x
+        @test RelationshipMatrices._dmul!(fill(NaN, r, k), A, z) ≈ A * z atol = 1e-12
+    end
 end
