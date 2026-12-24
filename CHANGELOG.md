@@ -2,6 +2,21 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.19] - 2026-12-24
+
+### Changed
+- `HinvAPYOperator` is faster: about half the time per product.
+  - It stores the explicit inverse of G*_cc (field `Gcci`), which the build
+    already computed for the diagonal, instead of its Cholesky factor (field
+    `Fcc`, removed). Build time and memory do not change.
+  - `mul!` uses threaded dense kernels (Julia threads) for P'x, Pu and
+    G*_cc⁻¹x instead of BLAS `gemv`. BLAS `gemv` 'T' on the tall P was the
+    slow step.
+  - With 13,576 core and 34,424 noncore animals on 8 threads, a product takes
+    0.216 s instead of 0.399 s. In an ssGBLUP simulation (four years of
+    yearly evaluations), the PCG solves took 48–53 % less time.
+  - Results are equal to rounding.
+
 ## [v0.7.18] - 2026-12-15
 
 ### Added
