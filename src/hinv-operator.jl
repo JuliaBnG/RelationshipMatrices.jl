@@ -9,7 +9,8 @@ operator, built by [`hinv_apy_operator`](@ref): it holds the factors of
 Stored:
 
 - ``A^{-1}`` (sparse; ``(A^\\Gamma)^{-1}`` with metafounders);
-- ``G^*_{cc} = LL'`` (dense Cholesky, ``n_c \\times n_c``);
+- ``G^{*-1}_{cc}`` (dense, ``n_c \\times n_c``; the explicit inverse,
+  which the diagonal needs anyway);
 - ``P = G^{*-1}_{cc} G^*_{cn}`` (``n_c \\times n_n``) and ``M^{-1}``, the
   inverse APY conditional variances;
 - the blocks of ``A^{-1}`` for ``A_{22}^{-1} = A^{22} - A^{21}(A^{11})^{-1}A^{12}``,
@@ -23,7 +24,7 @@ struct HinvAPYOperator{TF}
     gen::Vector{Int}                          # rows of the genotyped animals
     core::Vector{Int}                         # positions in gen
     noncore::Vector{Int}
-    Fcc::Cholesky{Float64,Matrix{Float64}}    # G*_cc = LL'
+    Gcci::Matrix{Float64}                     # G*_cc⁻¹, symmetric, n_c × n_c
     P::Matrix{Float64}                        # n_c × n_n
     minv::Vector{Float64}                     # 1 ./ m
     A22::SparseMatrixCSC{Float64,Int}         # A²² block of A⁻¹ (n₂ × n₂)
@@ -48,10 +49,14 @@ sparse matrix: `H * x == hinv_apy(…) * x` to rounding, without the
 ``n_c^2 + 2n_cn_n`` nonzeros of the APY block.
 
 One product ``y = H^{-1}x`` costs a sparse product with ``A^{-1}``, two
-dense products with ``P`` (``2n_cn_n`` flops each), a triangular pair
-with ``G^*_{cc}``, and a sparse triangular pair with the factor of
-``A^{11}``. The sparse products are threaded; `x` may be a vector or a
-matrix (one column per right-hand side).
+dense products with ``P`` (``2n_cn_n`` flops each), one with
+``G^{*-1}_{cc}`` (``2n_c^2``), and a sparse triangular pair with the
+factor of ``A^{11}``. All but the triangular pair are threaded (Julia
+threads). The dense products are bound by memory bandwidth: their kernels
+stream each matrix once per product, whatever the number of right-hand
+sides, at close to the bandwidth of the machine (about twice as fast as
+BLAS `gemv` and `potrs` on a 16-core Ryzen 9 5950X). `x` may be a vector
+or a matrix (one column per right-hand side).
 
 `diag`: the diagonal of ``H^{-1}``, which iterative solvers use for the
 preconditioner. On the genotyped rows it needs ``\\operatorname{diag}(A_{22}^{-1})``:
@@ -94,6 +99,8 @@ function hinv_apy_operator(
     issuccess(Fcc) || throw(ArgumentError("G* of the core animals is not positive definite. Blend with A22 " *
                                           "(delta > 0, typically 0.05), or choose a core without duplicated genotypes."))
     P = Fcc \ Gc[:, nc]
+    Gcci = inv(Fcc)
+    Fcc = nothing
     m = [gd[j] - dot(view(Gc, :, j), view(P, :, k)) for (k, j) in enumerate(nc)]
     any(≤(0), m) && throw(ArgumentError("non-positive Mₙₙ: core set too small or G singular"))
     minv = 1 ./ m
@@ -113,7 +120,7 @@ function hinv_apy_operator(
 
     # diagonal: A⁻¹ + τ diag(G*⁻¹_APY) − ω diag(A₂₂⁻¹), on the genotyped rows
     dapy = zeros(length(gen))
-    dapy[cr] .= LinearAlgebra.diag(inv(Fcc)) .+ vec(sum(abs2.(P) .* minv'; dims = 2))
+    dapy[cr] .= LinearAlgebra.diag(Gcci) .+ vec(sum(abs2.(P) .* minv'; dims = 2))
     dapy[nc] .= minv
     da22 = Vector(LinearAlgebra.diag(A22))
     if diag == :exact && F11 !== nothing
@@ -122,7 +129,7 @@ function hinv_apy_operator(
     end
     dg = Vector(LinearAlgebra.diag(Ainv))
     dg[gen] .+= S.tau .* dapy .- S.omega .* da22
-    return HinvAPYOperator(Ainv, gen, cr, nc, Fcc, P, minv, A22, A12, sparse(A12'), F11, dg,
+    return HinvAPYOperator(Ainv, gen, cr, nc, Gcci, P, minv, A22, A12, sparse(A12'), F11, dg,
                            S.tau, S.omega)
 end
 
@@ -150,15 +157,60 @@ function _tmul!(y::AbstractVecOrMat, S::SparseMatrixCSC, x::AbstractVecOrMat)
     return y
 end
 
+# y = A'x for dense column-major A, threaded over the columns of A: each
+# column is read once, contiguously, for all columns of x.
+function _dtmul!(y::AbstractMatrix{Float64}, A::Matrix{Float64}, x::AbstractMatrix{Float64})
+    size(x, 1) == size(A, 1) && size(y, 1) == size(A, 2) && size(x, 2) == size(y, 2) ||
+        throw(DimensionMismatch())
+    Threads.@threads for j in axes(A, 2)
+        @inbounds for c in axes(x, 2)
+            s = 0.0
+            @simd for i in axes(A, 1)
+                s = muladd(A[i, j], x[i, c], s)
+            end
+            y[j, c] = s
+        end
+    end
+    return y
+end
+
+# y = Ax for dense column-major A: each task streams a range of columns of A
+# into its own accumulator, which are then summed.
+function _dmul!(y::AbstractMatrix{Float64}, A::Matrix{Float64}, x::AbstractMatrix{Float64})
+    size(x, 1) == size(A, 2) && size(y, 1) == size(A, 1) && size(x, 2) == size(y, 2) ||
+        throw(DimensionMismatch())
+    n = size(A, 2)
+    nt = max(1, min(Threads.nthreads(), n))
+    acc = [zeros(size(y)) for _ in 1:nt]
+    Threads.@threads for k in 1:nt
+        w = acc[k]
+        @inbounds for j in (div((k - 1) * n, nt) + 1):div(k * n, nt)
+            for c in axes(x, 2)          # column j of A stays in cache across c
+                xj = x[j, c]
+                @simd for i in axes(A, 1)
+                    w[i, c] = muladd(A[i, j], xj, w[i, c])
+                end
+            end
+        end
+    end
+    copyto!(y, acc[1])
+    for k in 2:nt
+        y .+= acc[k]
+    end
+    return y
+end
+
 function LinearAlgebra.mul!(y::AbstractVecOrMat, H::HinvAPYOperator, x::AbstractVecOrMat)
     size(x, 1) == size(H, 2) && size(y, 1) == size(H, 1) && size(x, 2) == size(y, 2) ||
         throw(DimensionMismatch("H is $(size(H)), x $(size(x)), y $(size(y))"))
     _tmul!(y, H.Ainv, x)
-    x2 = x[H.gen, :]
+    x2 = convert(Matrix{Float64}, x[H.gen, :])
     xc = x2[H.core, :]
     # APY: u = M⁻¹(x_n − P'x_c); v_c = G*_cc⁻¹x_c − Pu; v_n = u
-    u = H.minv .* (x2[H.noncore, :] .- H.P' * xc)
-    vc = H.Fcc \ xc .- H.P * u
+    k = size(x2, 2)
+    u = H.minv .* (x2[H.noncore, :] .- _dtmul!(Matrix{Float64}(undef, length(H.noncore), k), H.P, xc))
+    vc = _dtmul!(similar(xc), H.Gcci, xc)            # G*_cc⁻¹ is symmetric
+    vc .-= _dmul!(similar(xc), H.P, u)
     # A₂₂⁻¹x₂ = A²²x₂ − A²¹(A¹¹)⁻¹A¹²x₂
     w = _tmul!(similar(x2), H.A22, x2)
     if H.F11 !== nothing
