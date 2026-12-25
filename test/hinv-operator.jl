@@ -79,5 +79,25 @@
         x, z = randn(rng, r, k), randn(rng, c, k)
         @test RelationshipMatrices._dtmul!(zeros(c, k), A, x) ≈ A' * x
         @test RelationshipMatrices._dmul!(fill(NaN, r, k), A, z) ≈ A * z atol = 1e-12
+        # Float32 matrix, Float64 sums: exact against the widened matrix
+        A32 = Float32.(A)
+        @test RelationshipMatrices._dtmul!(zeros(c, k), A32, x) ≈ Float64.(A32)' * x
+        @test RelationshipMatrices._dmul!(fill(NaN, r, k), A32, z) ≈ Float64.(A32) * z atol = 1e-12
     end
+    # dense blocks stored in Float32
+    op64 = hinv_apy_operator(ped, gt, p, gen, core; delta = 0.05, diag = :exact)
+    op32 = hinv_apy_operator(ped, gt, p, gen, core; delta = 0.05, diag = :exact,
+                             dense_eltype = Float32)
+    @test op32.P isa Matrix{Float32} && op32.Gcci isa Matrix{Float32}
+    @test size(op32) == size(op64) && eltype(op32) == Float64
+    @test diag(op32) == diag(op64)
+    X = randn(rng, N, 3)
+    sc = maximum(abs, op64 * X)
+    @test maximum(abs, op32 * X - op64 * X) < 1e-5 * sc
+    @test op32 * X[:, 2] ≈ (op32 * X)[:, 2]
+    # still exactly linear and symmetric (Float64 sums of the rounded matrices)
+    x, z = randn(rng, N), randn(rng, N)
+    @test op32 * (2x + z) ≈ 2(op32 * x) + op32 * z rtol = 1e-12
+    @test dot(z, op32 * x) ≈ dot(x, op32 * z) rtol = 1e-12
+    @test_throws ArgumentError hinv_apy_operator(ped, gt, p, gen, core; dense_eltype = Float16)
 end
