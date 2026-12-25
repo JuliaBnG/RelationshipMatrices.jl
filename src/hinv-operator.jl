@@ -18,14 +18,16 @@ Stored:
 
 Memory ``O(n_c n_n + \\text{nnz}(A^{-1}) + \\text{nnz}(L_{11}))``, against
 ``n_c^2 + 2n_cn_n`` nonzeros (and their copies) for the explicit matrix.
+``G^{*-1}_{cc}`` and ``P`` are stored in Float64, or in Float32 with
+`dense_eltype = Float32`.
 """
-struct HinvAPYOperator{TF}
+struct HinvAPYOperator{TF,TD<:Union{Float32,Float64}}
     Ainv::SparseMatrixCSC{Float64,Int}        # symmetric, Nt × Nt
     gen::Vector{Int}                          # rows of the genotyped animals
     core::Vector{Int}                         # positions in gen
     noncore::Vector{Int}
-    Gcci::Matrix{Float64}                     # G*_cc⁻¹, symmetric, n_c × n_c
-    P::Matrix{Float64}                        # n_c × n_n
+    Gcci::Matrix{TD}                          # G*_cc⁻¹, symmetric, n_c × n_c
+    P::Matrix{TD}                             # n_c × n_n
     minv::Vector{Float64}                     # 1 ./ m
     A22::SparseMatrixCSC{Float64,Int}         # A²² block of A⁻¹ (n₂ × n₂)
     A12::SparseMatrixCSC{Float64,Int}         # A¹² (n₁ × n₂)
@@ -40,7 +42,7 @@ end
     hinv_apy_operator(ped, gt::AbstractMatrix{Int8}, p, genotyped_ids, core;
                       method = :vanraden1, maf = 0.0, loci = nothing, delta = 0.0,
                       tau = 1.0, omega = 1.0, tune = false, metafounders = nothing,
-                      diag = :approx)
+                      diag = :approx, dense_eltype = Float64)
         -> HinvAPYOperator
 
 The ``H^{-1}`` of [`hinv_apy`](@ref), with the same arguments and the
@@ -73,6 +75,17 @@ preconditioner. On the genotyped rows it needs ``\\operatorname{diag}(A_{22}^{-1
 
 `diag(H)` returns the stored diagonal, which equals
 `diag(hinv_apy(…))` only with `:exact`.
+
+`dense_eltype = Float32` stores ``G^{*-1}_{cc}`` and ``P`` in single
+precision, which halves their memory and the bytes the dense products
+read. They are computed in Float64 and rounded once; the products still
+accumulate in Float64, and both uses of ``P`` see the same rounded
+matrix, so the operator stays linear and symmetric. It is the ``H^{-1}``
+of a slightly perturbed ``G^{*-1}_{\text{APY}}`` (relative rounding of
+about ``6 \times 10^{-8}`` in each element), so the solutions of a
+system differ from those with Float64 by much less than any statistical
+error, but more than the rounding of Float64. The diagonal is computed
+from the Float64 matrices.
 """
 function hinv_apy_operator(
     ped,
@@ -89,8 +102,10 @@ function hinv_apy_operator(
     tune::Bool = false,
     metafounders::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
     diag::Symbol = :approx,
+    dense_eltype::Type = Float64,
 )
     diag in (:exact, :approx) || throw(ArgumentError("diag must be :exact or :approx"))
+    dense_eltype in (Float64, Float32) || throw(ArgumentError("dense_eltype must be Float64 or Float32"))
     S = _hinv_apy_setup(ped, gt, p, genotyped_ids, core; method, maf, loci, delta, tau,
                         omega, tune, metafounders)
     (; Gc, gd, nc, gen, Ainv, Nt) = S
@@ -129,7 +144,8 @@ function hinv_apy_operator(
     end
     dg = Vector(LinearAlgebra.diag(Ainv))
     dg[gen] .+= S.tau .* dapy .- S.omega .* da22
-    return HinvAPYOperator(Ainv, gen, cr, nc, Gcci, P, minv, A22, A12, sparse(A12'), F11, dg,
+    return HinvAPYOperator(Ainv, gen, cr, nc, convert(Matrix{dense_eltype}, Gcci),
+                           convert(Matrix{dense_eltype}, P), minv, A22, A12, sparse(A12'), F11, dg,
                            S.tau, S.omega)
 end
 
@@ -158,15 +174,16 @@ function _tmul!(y::AbstractVecOrMat, S::SparseMatrixCSC, x::AbstractVecOrMat)
 end
 
 # y = A'x for dense column-major A, threaded over the columns of A: each
-# column is read once, contiguously, for all columns of x.
-function _dtmul!(y::AbstractMatrix{Float64}, A::Matrix{Float64}, x::AbstractMatrix{Float64})
+# column is read once, contiguously, for all columns of x. A may be Float32;
+# the sums are in Float64.
+function _dtmul!(y::AbstractMatrix{Float64}, A::Matrix{<:Union{Float32,Float64}}, x::AbstractMatrix{Float64})
     size(x, 1) == size(A, 1) && size(y, 1) == size(A, 2) && size(x, 2) == size(y, 2) ||
         throw(DimensionMismatch())
     Threads.@threads for j in axes(A, 2)
         @inbounds for c in axes(x, 2)
             s = 0.0
             @simd for i in axes(A, 1)
-                s = muladd(A[i, j], x[i, c], s)
+                s = muladd(Float64(A[i, j]), x[i, c], s)
             end
             y[j, c] = s
         end
@@ -175,8 +192,9 @@ function _dtmul!(y::AbstractMatrix{Float64}, A::Matrix{Float64}, x::AbstractMatr
 end
 
 # y = Ax for dense column-major A: each task streams a range of columns of A
-# into its own accumulator, which are then summed.
-function _dmul!(y::AbstractMatrix{Float64}, A::Matrix{Float64}, x::AbstractMatrix{Float64})
+# into its own accumulator, which are then summed. A may be Float32; the sums
+# are in Float64.
+function _dmul!(y::AbstractMatrix{Float64}, A::Matrix{<:Union{Float32,Float64}}, x::AbstractMatrix{Float64})
     size(x, 1) == size(A, 2) && size(y, 1) == size(A, 1) && size(x, 2) == size(y, 2) ||
         throw(DimensionMismatch())
     n = size(A, 2)
@@ -188,7 +206,7 @@ function _dmul!(y::AbstractMatrix{Float64}, A::Matrix{Float64}, x::AbstractMatri
             for c in axes(x, 2)          # column j of A stays in cache across c
                 xj = x[j, c]
                 @simd for i in axes(A, 1)
-                    w[i, c] = muladd(A[i, j], xj, w[i, c])
+                    w[i, c] = muladd(Float64(A[i, j]), xj, w[i, c])
                 end
             end
         end
