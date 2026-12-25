@@ -2,6 +2,24 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.20] - 2026-12-25
+
+### Added
+- `hinv_apy_operator(...; dense_eltype = Float32)` stores the two dense
+  blocks of `HinvAPYOperator`, G*_cc⁻¹ and P, in single precision. The
+  default stays `Float64`, and its results do not change.
+  - The blocks are computed in Float64 and rounded once. The products
+    widen each element and sum in Float64, so the operator stays exactly
+    linear and symmetric. It is the H⁻¹ of a G*⁻¹ (APY) perturbed by about
+    6e-8 (relative) in each element. The diagonal comes from the Float64
+    matrices.
+  - In an ssGBLUP simulation (four years of yearly evaluations, ten systems
+    solved together), the PCG solves took 15–27 % less time with the same
+    iterations, and accuracies were within 7.5e-8 of Float64. The two
+    blocks take half the memory.
+  - `HinvAPYOperator` gains a second type parameter, the element type of
+    the dense blocks.
+
 ## [v0.7.19] - 2026-12-24
 
 ### Changed
