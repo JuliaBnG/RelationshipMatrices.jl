@@ -200,11 +200,89 @@ function _hinv_apy_setup(
             tau = Float64(tau), omega = Float64(omega))
 end
 
-# G[core, :] (n_c × n₂), diag(G) and α‖W·1‖², in blocks of loci, with the
-# coding of `grm` (VanRaden 1 or 2).
+# G[core, :] (n_c × n₂), diag(G) and α‖W·1‖², with the coding of `grm`
+# (VanRaden 1 or 2). VanRaden 1 uses the exact Float32 product of the
+# dosages (`_grm_core_rows32`) unless `exact32 = false`; VanRaden 2, and
+# panels too large for exact Float32 sums, use Float64 (`_grm_core_rows64`).
 function _grm_core_rows(gt::AbstractMatrix{Int8}, p::Vector{Float64}, core, method::Symbol,
-    loci::Vector{Int} = _grm_loci(p, 0.0, nothing); blk::Integer = 4096)
+    loci::Vector{Int} = _grm_loci(p, 0.0, nothing); blk::Integer = 4096,
+    exact32::Bool = true, panel::Integer = 4096)
     isempty(loci) && throw(ArgumentError("No polymorphic loci found (0 < p < 1)"))
+    if exact32 && method == :vanraden1 && 4length(loci) < 2^24
+        return _grm_core_rows32(gt, p, core, loci; blk, panel)
+    end
+    return _grm_core_rows64(gt, p, core, method, loci; blk)
+end
+
+# VanRaden 1 by integer arithmetic in Float32. With W = Z − 2q1′,
+#   (Wc′W)[i, j] = (Zc′Z)[i, j] − 2t[core[i]] − 2t[j] + 4q′q,  t = Z′q.
+# The dosages are 0, 1 or 2, so every partial sum of Zc′Z is an integer of
+# at most 4m < 2²⁴ and is exact in Float32 whatever the order of summation
+# (sgemm instead of dgemm, about twice the speed). The centring terms, the
+# diagonal and W·1 are in Float64. Columns go in panels of `panel` animals,
+# so the Float32 work space is O(n_c · panel + blk · (n_c + panel)).
+function _grm_core_rows32(gt::AbstractMatrix{Int8}, p::Vector{Float64}, core,
+    loci::Vector{Int}; blk::Integer = 4096, panel::Integer = 4096)
+    q = p[loci]
+    nl, n2, ncore = length(loci), size(gt, 2), length(core)
+    α = 1 / (2 * sum(q .* (1 .- q)))
+    qq4 = 4 * sum(abs2, q)
+    # t = Z′q and diag(G) = α Σ_l (z − 2q)², one pass over the dosages
+    t = zeros(n2)
+    gd = zeros(n2)
+    Threads.@threads for j = 1:n2
+        tj = 0.0
+        dj = 0.0
+        @inbounds for l = 1:nl
+            z = gt[loci[l], j]
+            tj += q[l] * z
+            dj += abs2(z - 2q[l])
+        end
+        t[j] = tj
+        gd[j] = α * dj
+    end
+    Gc = Matrix{Float64}(undef, ncore, n2)
+    cnt = zeros(nl)                                        # Z·1
+    blk = clamp(blk, 1, nl)
+    panel = clamp(panel, 1, max(n2, 1))
+    Zc = Matrix{Float32}(undef, blk, ncore)
+    Zp = Matrix{Float32}(undef, blk, panel)
+    T = Matrix{Float32}(undef, ncore, panel)
+    for j0 = 1:panel:n2
+        np = min(panel, n2 - j0 + 1)
+        Tp = view(T, :, 1:np)
+        for l0 = 1:blk:nl
+            nb = min(blk, nl - l0 + 1)
+            Threads.@threads for i = 1:ncore
+                c = core[i]
+                @inbounds for k = 1:nb
+                    Zc[k, i] = gt[loci[l0+k-1], c]
+                end
+            end
+            Threads.@threads for jj = 1:np
+                j = j0 + jj - 1
+                @inbounds for k = 1:nb
+                    Zp[k, jj] = gt[loci[l0+k-1], j]
+                end
+            end
+            Zpb = view(Zp, 1:nb, 1:np)
+            mul!(Tp, transpose(view(Zc, 1:nb, :)), Zpb, 1.0f0, l0 == 1 ? 0.0f0 : 1.0f0)
+            cnt[l0:l0+nb-1] .+= vec(sum(Float64, Zpb; dims = 2))
+        end
+        Threads.@threads for jj = 1:np
+            j = j0 + jj - 1
+            @inbounds for i = 1:ncore
+                Gc[i, j] = α * (Float64(Tp[i, jj]) - 2t[core[i]] - 2t[j] + qq4)
+            end
+        end
+    end
+    s = cnt .- (2n2) .* q                                  # W·1
+    return Gc, gd, α * sum(abs2, s)
+end
+
+# Both codings in Float64, in blocks of loci.
+function _grm_core_rows64(gt::AbstractMatrix{Int8}, p::Vector{Float64}, core, method::Symbol,
+    loci::Vector{Int}; blk::Integer = 4096)
     q = p[loci]
     nl, n2 = length(loci), size(gt, 2)
     tab = Matrix{Float64}(undef, 3, nl)
