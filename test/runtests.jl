@@ -730,6 +730,7 @@ using BnGStructs
     include("grm-missing.jl")
     include("metafounders.jl")
     include("gamma.jl")
+    include("grm-core-rows.jl")
     include("hinv-operator.jl")
     include("inbreeding.jl")
     include("nrm-subset.jl")
