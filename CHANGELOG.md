@@ -2,6 +2,24 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.21] - 2026-12-26
+
+### Changed
+- The APY setup of `hinv_apy` and `hinv_apy_operator` computes the core
+  rows of G about twice as fast for `method = :vanraden1`. Results do not
+  change beyond Float64 rounding.
+  - With W = Z − 2q1′, the product Wc′W is formed as the single-precision
+    product Zc′Z of the 0/1/2 dosages plus centring terms computed in
+    Float64. Every partial sum of Zc′Z is an integer of at most 4m < 2²⁴,
+    so the Float32 product is exact in any order of summation.
+  - Columns go in panels of 4,096 animals, so the work space no longer
+    grows with the number of genotyped animals.
+  - `:vanraden2`, and panels of 2²² loci or more, keep the Float64 code.
+  - In an ssGBLUP simulation (48,000 genotyped, 13,566 in the core,
+    50,000 loci, 8 threads), the core rows took 68 s instead of 136 s and
+    `hinv_apy_operator` 115 s instead of 183 s. G differed from the
+    Float64 path by at most 3e-15, its diagonal by 2e-13.
+
 ## [v0.7.20] - 2026-12-25
 
 ### Added
