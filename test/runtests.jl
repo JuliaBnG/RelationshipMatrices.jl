@@ -352,6 +352,11 @@ using BnGStructs
         Ac, vAv = RelationshipMatrices._colleau_rows(ped, D, gen[core], gen)
         A22 = nrm(ped, gen)
         @test Ac ≈ A22[core, :] && vAv ≈ sum(A22) && K[gen] ≈ diag(A22)
+        # the block of columns collected per task does not change any value
+        for blk in (1, 3, length(core) - 1, length(core) + 5)
+            Ab, vb = RelationshipMatrices._colleau_rows(ped, D, gen[core], gen; blk)
+            @test Ab == Ac && vb == vAv
+        end
         # the refactored apy_ginv is unchanged in value
         G = grm(gt, p; delta = 0.05)
         nc = setdiff(1:length(gen), core)

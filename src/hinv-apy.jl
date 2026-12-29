@@ -332,45 +332,64 @@ function _colleau_d(ped)
 end
 
 # A[rows, cols]' as an n_c × n₂ matrix (A is symmetric: entry (k, l) is
-# A[cols[k], rows[l]]), by Colleau's backward-forward passes, one per
-# column, and v'Av for v the indicator of `rows`.
+# A[cols[k], rows[l]]), by Colleau's backward-forward passes, one per column,
+# and v'Av for v the indicator of `rows`. Each task keeps its work vectors
+# and collects `blk` columns in an n₂ × blk buffer, then writes them as
+# contiguous blocks of `blk` entries of each column of `out`; writing each
+# column's entries straight into row k of `out` (stride n_c) was slower.
 function _colleau_rows(ped, D::Vector{Float64}, cols::AbstractVector{<:Integer},
-    rows::AbstractVector{<:Integer})
+    rows::AbstractVector{<:Integer}; blk::Integer = 32)
     N = _nrows(ped)
     sires, dams = _column(ped, :sire), _column(ped, :dam)
-    function amul(x)
-        w = copy(x)
-        for i = N:-1:1
-            wi = w[i]
-            if wi != 0
-                s, d = sires[i], dams[i]
-                s > 0 && (w[s] += 0.5wi)
-                d > 0 && (w[d] += 0.5wi)
+    nc, n2 = length(cols), length(rows)
+    out = zeros(nc, n2)
+    bk = Int(clamp(blk, 1, max(nc, 1)))      # a new name: a reassigned capture would be boxed
+    nb = cld(nc, bk)
+    nt = max(1, min(Threads.nthreads(), nb))
+    Threads.@threads for t = 1:nt
+        w, y = zeros(N), zeros(N)
+        buf = Matrix{Float64}(undef, n2, bk)
+        for b = t:nt:nb                          # interleaved: later columns have more ancestors
+            k0 = (b - 1) * bk
+            m = min(bk, nc - k0)
+            for j = 1:m
+                fill!(w, 0.0)
+                c = cols[k0+j]
+                w[c] = 1.0
+                _colleau_amul!(y, w, c, sires, dams, D)
+                @inbounds for (l, r) in enumerate(rows)
+                    buf[l, j] = y[r]
+                end
             end
-        end
-        w .*= D
-        y = similar(w)
-        for i = 1:N
-            s, d = sires[i], dams[i]
-            yi = w[i]
-            s > 0 && (yi += 0.5y[s])
-            d > 0 && (yi += 0.5y[d])
-            y[i] = yi
-        end
-        return y
-    end
-    out = zeros(length(cols), length(rows))
-    Threads.@threads for k in eachindex(cols)
-        e = zeros(N)
-        e[cols[k]] = 1
-        y = amul(e)
-        for (l, r) in enumerate(rows)
-            out[k, l] = y[r]
+            @inbounds for l = 1:n2, j = 1:m
+                out[k0+j, l] = buf[l, j]
+            end
         end
     end
     v = zeros(N)
     v[rows] .= 1
-    return out, dot(v, amul(v))
+    return out, dot(v, _colleau_amul!(zeros(N), copy(v), N, sires, dams, D))
+end
+
+# y = Aw by Colleau: the backward pass T'w in place in w (w zero above
+# `top`), the scaling by D, and the forward pass y = T(Dw).
+function _colleau_amul!(y::Vector{Float64}, w::Vector{Float64}, top::Integer, sires, dams, D)
+    @inbounds for i = top:-1:1
+        wi = w[i]
+        if wi != 0
+            s, d = sires[i], dams[i]
+            s > 0 && (w[s] += 0.5wi)
+            d > 0 && (w[d] += 0.5wi)
+        end
+    end
+    @inbounds for i in eachindex(y)
+        s, d = sires[i], dams[i]
+        yi = w[i] * D[i]
+        s > 0 && (yi += 0.5y[s])
+        d > 0 && (yi += 0.5y[d])
+        y[i] = yi
+    end
+    return y
 end
 
 # A[cols, rows] (n_c × n₂) from the sparse inverse `Ai` (here (A^Γ)⁻¹), by
