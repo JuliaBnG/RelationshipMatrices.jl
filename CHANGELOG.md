@@ -2,6 +2,24 @@
 
 All notable changes to `RelationshipMatrices.jl` will be documented in this file.
 
+## [v0.7.22] - 2026-12-29
+
+### Changed
+- The APY setup of `hinv_apy` and `hinv_apy_operator` computes the core
+  rows of A22 (Colleau's passes) 2.1–3.6 times faster. Results are
+  identical.
+  - Each thread keeps its work vectors instead of allocating three
+    vectors of the pedigree's length per core animal, and starts the
+    backward pass at the core animal instead of the last animal.
+  - The rows are collected 32 at a time per thread and written as
+    contiguous blocks of the column-major output, instead of one row
+    (stride n_c) at a time.
+  - Each column gets the same operations in the same order as before.
+  - In simulated herds (8 threads), 229,026 animals with 48,000 genotyped
+    and 13,566 in the core took 1.8 s instead of 6.5 s; 430,626 animals
+    with 132,000 genotyped and 13,558 in the core took 7.6 s instead of
+    16.1 s.
+
 ## [v0.7.21] - 2026-12-26
 
 ### Changed
